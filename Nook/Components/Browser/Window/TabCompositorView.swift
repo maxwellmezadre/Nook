@@ -13,7 +13,9 @@ import NookWeb
 /// capture and pages a debugger drives are exempt; pinned tabs and favorites are exempt from the
 /// timeout, the budget and backgrounding. A hidden page gives up its back/forward page cache
 /// first, pinned or not. Under memory pressure a pinned tab or a favorite goes too, once no
-/// other page is left to give up (`PressureUnload`).
+/// other page is left to give up (`PressureUnload`). The system's level is also read every
+/// 15 seconds, since the system seldom tells this app of it; a level that was read gets a
+/// warning's response and takes only pages off screen for five minutes.
 @MainActor
 class TabCompositorManager: ObservableObject {
     private static let log = Logger(
@@ -35,6 +37,10 @@ class TabCompositorManager: ObservableObject {
     private var lastMemoryPressureTime: Date?
     private var lastMemoryPressureWasCritical = false
     private var budgetRetryTimer: Timer?
+    private var pressurePollTimer: Timer?
+    /// When each page was last on screen at a poll, or when a poll first met it loaded.
+    private var lastSeenOnScreen: [UUID: Date] = [:]
+    private var lastReadLevel = SystemMemoryPressure.Level.normal
 
     weak var browserManager: BrowserManager?
 
@@ -49,6 +55,11 @@ class TabCompositorManager: ObservableObject {
     /// 3.5 GB across six tabs after three navigations each, none of it freed by WebKit.
     private static let pageCacheTrimDelay: TimeInterval = 300
 
+    /// How often the system's memory pressure level is read, and how long a page must have been off screen for a
+    /// read level to unload it.
+    private static let pressurePollInterval: TimeInterval = 15
+    private static let pressureSettle: TimeInterval = 300
+
     /// First timer stage: the page cache trim, or the unload when that comes sooner.
     private var firstStageDelay: TimeInterval { min(Self.pageCacheTrimDelay, mode.unloadTimeout) }
 
@@ -56,10 +67,12 @@ class TabCompositorManager: ObservableObject {
 
     init() {
         setupMemoryPressureMonitoring()
+        setupMemoryPressurePolling()
     }
 
     deinit {
         memoryPressureSource?.cancel()
+        pressurePollTimer?.invalidate()
         budgetRetryTimer?.invalidate()
         unloadTimers.values.forEach { $0.invalidate() }
         if let observer = appResignObserver {
@@ -126,6 +139,7 @@ class TabCompositorManager: ObservableObject {
         unloadTimers[itemID]?.invalidate()
         unloadTimers.removeValue(forKey: itemID)
         lastAccessTimes.removeValue(forKey: itemID)
+        lastSeenOnScreen.removeValue(forKey: itemID)
     }
 
     // MARK: - Timer Management
@@ -247,9 +261,43 @@ class TabCompositorManager: ObservableObject {
         memoryPressureSource = source
     }
 
-    private func handleMemoryPressure(critical: Bool) {
-        // Act at most once per 30 seconds, except that a critical event right after a warning
-        // still gets its full response.
+    /// The system tells one process at a time of a change of level, the largest first, and this app's own
+    /// process is small: its event seldom comes. So the level is read here as well.
+    private func setupMemoryPressurePolling() {
+        let timer = Timer(timeInterval: Self.pressurePollInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.pollMemoryPressure() }
+        }
+        timer.tolerance = Self.pressurePollInterval / 3
+        RunLoop.main.add(timer, forMode: .common)
+        pressurePollTimer = timer
+    }
+
+    private func pollMemoryPressure() {
+        guard let tabs else { return }
+        let now = Date()
+        // Nothing reports a page leaving the screen, so each poll notes the pages that are on it. A loaded page it
+        // knows nothing of counts from now.
+        for session in tabs.sessions where !session.isUnloaded {
+            let id = session.itemID
+            if tabs.isOnScreen(id) || (lastSeenOnScreen[id] == nil && lastAccessTimes[id] == nil) {
+                lastSeenOnScreen[id] = now
+            }
+        }
+        let level = SystemMemoryPressure.level() ?? .normal
+        // Debug level: only someone streaming the log sees it, to tell a poll that found nothing from no poll.
+        Self.log.debug("memory level poll: \(String(describing: level), privacy: .public)")
+        if level != lastReadLevel {
+            lastReadLevel = level
+            Self.log.notice("system memory level read: \(String(describing: level), privacy: .public)")
+        }
+        // A level that was read is a state, not an event: it gets a warning's response each time, whatever it is.
+        if level != .normal { handleMemoryPressure(critical: false, settledFor: Self.pressureSettle) }
+    }
+
+    /// `settle` above zero: the level was read, not sent, so only a page off screen that long may go.
+    private func handleMemoryPressure(critical: Bool, settledFor settle: TimeInterval = 0) {
+        // An event or a read level acts at most once per 30 seconds, except that a critical event
+        // right after a warning still gets its full response.
         let now = Date()
         if let lastTime = lastMemoryPressureTime, now.timeIntervalSince(lastTime) < 30,
            !critical || lastMemoryPressureWasCritical {
@@ -260,16 +308,27 @@ class TabCompositorManager: ObservableObject {
 
         guard let tabs else { return }
         let sessions = tabs.sessions
+        // A read level stays up for as long as the pressure does, so it leaves alone the page a person has just
+        // left: its page cache as well as the page.
+        let settled: (PageSession) -> Bool = { [lastSeenOnScreen, lastAccessTimes] session in
+            settle == 0 || SystemMemoryPressure.settled(
+                lastOnScreen: [lastSeenOnScreen[session.itemID], lastAccessTimes[session.itemID]].compactMap { $0 }.max(),
+                now: now, for: settle)
+        }
         // Costs nothing the user can see until they press Back, so it goes before any page does.
-        sessions.filter { !tabs.isOnScreen($0.itemID) }.forEach { $0.clearPageCache() }
+        sessions.filter { !tabs.isOnScreen($0.itemID) && settled($0) }.forEach { $0.clearPageCache() }
         let outOfUse = sessions.filter(isOutOfUse).sorted { importance($0) < importance($1) }
         guard !outOfUse.isEmpty else { return }
         let going = PressureUnload.pick(
             ordinary: outOfUse.filter { !isPinned($0.itemID) }, pinned: outOfUse.filter { isPinned($0.itemID) },
             critical: critical, loaded: sessions.filter { !$0.isUnloaded }.count,
-            keepCount: mode.memoryPressureKeepCount, fraction: mode.memoryPressureUnloadFraction)
-        Self.log.notice(
-            "memory pressure (\(critical ? "critical" : "warning", privacy: .public)): loaded \(self.loadedCount, privacy: .public), evicting \(going.count, privacy: .public)")
+            keepCount: mode.memoryPressureKeepCount, fraction: mode.memoryPressureUnloadFraction, settled: settled)
+        // A read level that finds nothing to take says nothing: it comes again every half minute.
+        if settle == 0 || !going.isEmpty {
+            let pinned = going.filter { isPinned($0.itemID) }.count
+            Self.log.notice(
+                "memory pressure (\(critical ? "critical" : "warning", privacy: .public)\(settle > 0 ? ", read" : "", privacy: .public)): loaded \(self.loadedCount, privacy: .public), evicting \(going.count, privacy: .public), pinned among them \(pinned, privacy: .public)")
+        }
         going.forEach { evict($0, reason: .memoryPressure) }
     }
 
