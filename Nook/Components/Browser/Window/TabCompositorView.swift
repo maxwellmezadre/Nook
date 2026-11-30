@@ -10,8 +10,10 @@ import NookWeb
 
 /// Unloads pages no window shows: idle timeout, loaded-page budget, memory pressure and app
 /// backgrounding, per the tab management mode. Visible panes, audible media, picture-in-picture,
-/// capture, pages a debugger drives, pinned tabs and favorites are exempt. A hidden page gives up
-/// its back/forward page cache first, pinned or not.
+/// capture and pages a debugger drives are exempt; pinned tabs and favorites are exempt from the
+/// timeout, the budget and backgrounding. A hidden page gives up its back/forward page cache
+/// first, pinned or not. Under memory pressure a pinned tab or a favorite goes too, once no
+/// other page is left to give up (`PressureUnload`).
 @MainActor
 class TabCompositorManager: ObservableObject {
     private static let log = Logger(
@@ -166,7 +168,7 @@ class TabCompositorManager: ObservableObject {
             return
         }
         session.clearPageCache()
-        // Pinned tabs and favorites are never unloaded automatically, so re-arming would only
+        // Pinned tabs and favorites are not unloaded by a timeout, so re-arming would only
         // wake the app.
         if isPinned(itemID) { return }
 
@@ -193,8 +195,15 @@ class TabCompositorManager: ObservableObject {
     }
 
     /// Shared eligibility for automatic eviction and bulk hidden-page unloading. A user
-    /// unloading one page deliberately bypasses this policy.
+    /// unloading one page deliberately bypasses this policy. Pinned tabs and favorites never
+    /// pass; memory pressure asks `isOutOfUse` instead.
     func canUnloadInactive(_ session: PageSession) -> Bool {
+        isOutOfUse(session) && !isPinned(session.itemID)
+    }
+
+    /// Nobody sees, hears or drives the page. Pinned tabs and favorites pass this too;
+    /// `canUnloadInactive` adds that test.
+    private func isOutOfUse(_ session: PageSession) -> Bool {
         guard let tabs, !session.isUnloaded, !tabs.isOnScreen(session.itemID),
               !DrivenPagePanel.isDriven(session.itemID) else { return false }
         // A silent video nobody can see is not a reason to keep a page: news sites loop muted
@@ -207,7 +216,7 @@ class TabCompositorManager: ObservableObject {
         if views.contains(where: { $0.cameraCaptureState != .none || $0.microphoneCaptureState != .none }) {
             return false
         }
-        return !isPinned(session.itemID)
+        return true
     }
 
     /// Higher keeps the page longer.
@@ -253,24 +262,15 @@ class TabCompositorManager: ObservableObject {
         let sessions = tabs.sessions
         // Costs nothing the user can see until they press Back, so it goes before any page does.
         sessions.filter { !tabs.isOnScreen($0.itemID) }.forEach { $0.clearPageCache() }
-        let candidates = sessions.filter(canUnloadInactive).sorted { importance($0) < importance($1) }
-        guard !candidates.isEmpty else { return }
-
-        let count: Int
-        if !critical, mode.memoryPressureKeepCount == nil {
-            // A warning asks for room, so the least important page goes and the rest stay.
-            // Power Saving keeps its keep count at every level.
-            count = 1
-        } else if let keepCount = mode.memoryPressureKeepCount {
-            // Power Saving: unload all but the selected page and keepCount most recent.
-            let loaded = sessions.filter { !$0.isUnloaded }.count
-            count = max(0, loaded - 1 - keepCount)
-        } else {
-            count = Int(ceil(Double(candidates.count) * mode.memoryPressureUnloadFraction))
-        }
+        let outOfUse = sessions.filter(isOutOfUse).sorted { importance($0) < importance($1) }
+        guard !outOfUse.isEmpty else { return }
+        let going = PressureUnload.pick(
+            ordinary: outOfUse.filter { !isPinned($0.itemID) }, pinned: outOfUse.filter { isPinned($0.itemID) },
+            critical: critical, loaded: sessions.filter { !$0.isUnloaded }.count,
+            keepCount: mode.memoryPressureKeepCount, fraction: mode.memoryPressureUnloadFraction)
         Self.log.notice(
-            "memory pressure (\(critical ? "critical" : "warning", privacy: .public)): loaded \(self.loadedCount, privacy: .public), evicting \(count, privacy: .public)")
-        candidates.prefix(count).forEach { evict($0, reason: .memoryPressure) }
+            "memory pressure (\(critical ? "critical" : "warning", privacy: .public)): loaded \(self.loadedCount, privacy: .public), evicting \(going.count, privacy: .public)")
+        going.forEach { evict($0, reason: .memoryPressure) }
     }
 
     // MARK: - Background Unloading
