@@ -17,7 +17,12 @@ import NookWeb
 extension BrowserManager {
     /// On: the tab's page loads and stays where input reaches it. Off: it is an ordinary tab again.
     func setDriven(_ itemID: UUID, _ on: Bool) {
-        guard on else { return DrivenPagePanel.release(itemID) }
+        guard on else {
+            DrivenPagePanel.release(itemID)
+            // In a browser window, the page is hidden again while that window is covered.
+            (tabs.session(for: itemID)?.webView as? FocusableWKWebView)?.updateRendersWhileOccluded()
+            return
+        }
         guard let session = tabs.ensureSession(for: itemID) else { return }
         session.loadWebViewIfNeeded()
         guard let view = session.webView else { return }
@@ -75,6 +80,8 @@ final class DrivenPagePanel: NSPanel {
             let panel = DrivenPagePanel(contentRect: NSRect(origin: NSPoint(x: -6000, y: -6000), size: size),
                                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.isReleasedWhenClosed = false
+            // Hidden with the app (Cmd-H) the panel would be out, and its page hidden: no frames, no transitions.
+            panel.canHide = false
             panel.contentView = NSView(frame: NSRect(origin: .zero, size: size))
             panel.orderBack(nil)
             panels[itemID] = panel
@@ -103,7 +110,11 @@ final class DrivenPagePanel: NSPanel {
     /// Takes the view, sized like the page area it comes from, unless a browser window has it: one hidden with the app
     /// (Cmd-H) or minimized shows it again when it comes back.
     private func host(_ view: WKWebView, size: NSSize) {
-        if let window = view.window, window !== self { return }
+        if let window = view.window, window !== self {
+            // Stays there, and renders also while that window is covered.
+            (view as? FocusableWKWebView)?.updateRendersWhileOccluded()
+            return
+        }
         setContentSize(size)
         view.frame = contentView?.bounds ?? NSRect(origin: .zero, size: size)
         view.autoresizingMask = [.width, .height]

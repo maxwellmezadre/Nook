@@ -126,16 +126,24 @@ final class FocusableWKWebView: WKWebView, SessionWebView, KeyboardHolder {
         owningSession?.loadError == nil && super.performKeyEquivalent(with: event)
     }
 
-    /// WebKit throttles a page whose window it thinks is occluded (1 Hz timers, no rendering), and
-    /// the agent's page usually sits under the person's. `_setWindowOcclusionDetectionEnabled:`
-    /// opts it out, and only takes if set before the view enters an already occluded window.
+    /// WebKit throttles a page whose window it thinks is occluded (1 Hz timers, no rendering). The agent's page
+    /// usually sits under the person's and a driven page's panel is off screen, so both opt out
+    /// (`DebuggerProtocol.setRendersWhileOccluded`), on the way into a window.
     override func viewWillMove(toWindow newWindow: NSWindow?) {
-        let selector = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
-        if newWindow != nil, owningSession?.isAgentPage == true, responds(to: selector) {
-            typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
-            unsafeBitCast(method(for: selector), to: Setter.self)(self, selector, false)
-        }
+        if newWindow != nil { updateRendersWhileOccluded() }
         super.viewWillMove(toWindow: newWindow)
+    }
+
+    private var rendersWhileOccluded = false
+
+    /// Also called when a client starts or stops driving the page where it is, in a browser window: covered, that
+    /// window then hides the page or not, as it should. Any other page is never touched.
+    func updateRendersWhileOccluded() {
+        guard let session = owningSession else { return }
+        let renders = session.isAgentPage || DrivenPagePanel.isDriven(session.itemID)
+        guard renders != rendersWhileOccluded else { return }
+        rendersWhileOccluded = renders
+        DebuggerProtocol.setRendersWhileOccluded(renders, self)
     }
 
     /// The agent's page leaving a window (the person left the Agent space) goes back under

@@ -176,6 +176,7 @@ struct DebuggerProtocolCheck {
         await wheelThenEvaluateSeesIt(web)
         await inputAnswersWhenPageIsBusy(web)
         await rightPressAnswersWhenPageIsHeld()
+        await drivenPageKeepsRendering()
         await editingCommandsRun(web)
         await boundKeyRunsOnce(web)
         await unknownCommandIsIgnored(web)
@@ -519,6 +520,49 @@ struct DebuggerProtocolCheck {
         holder.held?()
         _ = try? await DebuggerProtocol.run("Input.dispatchMouseEvent", ["type": "mouseReleased", "x": 50, "y": 50, "button": "right",
                                                                         "clickCount": 1], in: view)
+        panel.close()
+    }
+
+    /// A driven page goes on rendering in its off-screen panel. Without `setRendersWhileOccluded` WebKit hides it there:
+    /// no animation frame comes, and what a page fades in never shows. A view already in the panel changes too, both
+    /// ways: a client starts and stops driving a page where it is.
+    @MainActor static func drivenPageKeepsRendering() async {
+        let panel = DrivenPanel(contentRect: NSRect(x: -6000, y: -4000, width: 400, height: 300),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        panel.orderBack(nil)
+        let view = WKWebView(frame: panel.contentView!.bounds)
+        // On its way into the panel, as FocusableWKWebView does.
+        DebuggerProtocol.setRendersWhileOccluded(true, view)
+        panel.contentView!.addSubview(view)
+        let loaded = Loaded()
+        view.navigationDelegate = loaded
+        await loaded.navigate {
+            view.loadHTMLString("<div id=box style='opacity:0;transition:opacity 200ms linear'>box</div>", baseURL: nil)
+        }
+        // [visibilityState, whether a frame came, the box's opacity a second after a 200 ms transition to 1 began]
+        func rendering() async -> String {
+            await js("""
+                const box = document.getElementById('box');
+                box.style.transition = 'none'; box.style.opacity = '0'; getComputedStyle(box).opacity;
+                box.style.transition = 'opacity 200ms linear'; box.style.opacity = '1';
+                let frames = 0;
+                requestAnimationFrame(() => frames++);
+                await new Promise(done => setTimeout(done, 1000));
+                return [document.visibilityState, frames > 0, getComputedStyle(box).opacity].join(' ');
+                """, view) as? String ?? "nothing"
+        }
+        var seen = await rendering()
+        precondition(seen == "visible true 1", "a driven page does not render in its off-screen panel: \(seen)")
+        DebuggerProtocol.setRendersWhileOccluded(false, view)
+        await pause(0.3)
+        seen = await rendering()
+        precondition(seen == "hidden false 0", "a page no longer driven still renders in an occluded window: \(seen)")
+        DebuggerProtocol.setRendersWhileOccluded(true, view)
+        await pause(0.3)
+        seen = await rendering()
+        precondition(seen == "visible true 1", "a page driven where it is does not render in an occluded window: \(seen)")
         panel.close()
     }
 

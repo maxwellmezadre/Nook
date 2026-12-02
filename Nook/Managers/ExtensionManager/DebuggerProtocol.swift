@@ -106,6 +106,25 @@ enum DebuggerProtocol {
 
     // MARK: - Page
 
+    /// WebKit hides a page whose window it thinks is occluded, and a driven page's panel is off screen: the page
+    /// reads `visibilityState` "hidden", gets no animation frames, and its transitions and animations never leave
+    /// their first frame, so what fades or slides in stays out of every screenshot. Measured on macOS 27.2 in such
+    /// a panel: no frame and a 200 ms transition not begun after a second; 71 frames and the transition over once
+    /// opted out. Chrome keeps the page a client drives visible (the client's `Emulation.setFocusEmulationEnabled`).
+    /// `_setWindowOcclusionDetectionEnabled:` opts a view out. WebKit reads it only when it next works out whether
+    /// the view shows, so it is told to: measured, a view already in the panel changed neither way without that.
+    /// The window is still not key: `document.hasFocus()` stays false and `:focus` matches nothing, though the
+    /// focused element is set and hears `focus`.
+    static func setRendersWhileOccluded(_ on: Bool, _ view: WKWebView) {
+        let selector = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+        guard view.responds(to: selector) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(view.method(for: selector), to: Setter.self)(view, selector, !on)
+        // AppKit's word that a hidden view shows again: WebKit answers by looking at the window anew, and nothing
+        // else about the view changes (hiding it for real would take the first responder off it).
+        view.viewDidUnhide()
+    }
+
     private static func screenshot(_ params: [String: Any], _ view: WKWebView) async throws -> [String: Any] {
         let configuration = WKSnapshotConfiguration()
         if let clip = params["clip"] as? [String: Any] {
