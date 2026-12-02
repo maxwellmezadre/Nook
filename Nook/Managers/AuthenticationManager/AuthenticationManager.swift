@@ -74,27 +74,29 @@ final class AuthenticationManager: NSObject {
             }
             return true
         case NSURLAuthenticationMethodServerTrust:
-            if let trust = challenge.protectionSpace.serverTrust {
-                var error: CFError?
-                if SecTrustEvaluateWithError(trust, &error) {
-                    completionHandler(.useCredential, URLCredential(trust: trust))
-                } else if LocalNetworkHost.contains(challenge.protectionSpace.host) {
-                    // Local network hosts (routers, NAS devices, IoT, etc.) are usually
-                    // self-signed: accept once the user has confirmed this certificate
-                    confirmUntrustedCertificate(trust, for: challenge.protectionSpace, tab: tab) { accepted in
-                        if accepted {
-                            completionHandler(.useCredential, URLCredential(trust: trust))
-                        } else {
-                            completionHandler(.performDefaultHandling, nil)
-                        }
-                    }
-                } else {
-                    // Default handling rejects the trust as a certificate error, which lets WebKit
-                    // fall back to HTTP on an upgraded load. Cancelling (-999) leaves the tab stuck.
-                    completionHandler(.performDefaultHandling, nil)
-                }
-            } else {
+            // Only a local network host's certificate is ever accepted here, so only its trust is evaluated here.
+            // The evaluation waits on trustd, on the main thread: done for every host it took 2 to 11 ms each
+            // (81 ms of five page loads), and the system logged each as a fault. Default handling evaluates the
+            // trust itself, off this thread, and rejects a bad one as a certificate error, which lets WebKit fall
+            // back to HTTP on an upgraded load. Cancelling (-999) leaves the tab stuck.
+            guard LocalNetworkHost.contains(challenge.protectionSpace.host),
+                  let trust = challenge.protectionSpace.serverTrust else {
                 completionHandler(.performDefaultHandling, nil)
+                return true
+            }
+            var error: CFError?
+            if SecTrustEvaluateWithError(trust, &error) {
+                completionHandler(.useCredential, URLCredential(trust: trust))
+            } else {
+                // Local network hosts (routers, NAS devices, IoT, etc.) are usually
+                // self-signed: accept once the user has confirmed this certificate
+                confirmUntrustedCertificate(trust, for: challenge.protectionSpace, tab: tab) { accepted in
+                    if accepted {
+                        completionHandler(.useCredential, URLCredential(trust: trust))
+                    } else {
+                        completionHandler(.performDefaultHandling, nil)
+                    }
+                }
             }
             return true
         case NSURLAuthenticationMethodClientCertificate:
