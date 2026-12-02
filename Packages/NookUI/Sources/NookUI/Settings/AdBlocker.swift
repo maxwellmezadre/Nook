@@ -28,7 +28,7 @@ public struct SettingsAdBlockerTab: View {
                         contentBlocker?.setEnabled(enabled)
                     }
             } footer: {
-                Text("Filter lists update automatically every 24 hours.")
+                Text("Filter lists update automatically while Nook is not in use.")
             }
 
             if nookSettings.adBlockerEnabled {

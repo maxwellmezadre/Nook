@@ -38,4 +38,10 @@ public protocol ContentBlockerHost: AnyObject {
     var sharedUserContentController: WKUserContentController { get }
     /// Register a hook run against each freshly created user content controller.
     func onNewUserContentController(_ handler: @escaping @MainActor (WKUserContentController) -> Void)
+    /// Whether the person is using the app right now: an automatic filter list update waits while they are.
+    var isInUse: Bool { get }
+}
+
+public extension ContentBlockerHost {
+    var isInUse: Bool { false }
 }

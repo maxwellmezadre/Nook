@@ -53,6 +53,8 @@ public final class ContentBlockerManager: NSObject {
     private var updateTimer: Timer?
     /// How often to look for due lists; each list's own `! Expires:` decides whether it is fetched.
     private static let updateCheckInterval: TimeInterval = 60 * 60
+    /// How long the lists may go unchecked while every check finds the person using the app.
+    private static let updateDeadline: TimeInterval = 2 * 24 * 60 * 60
 
     /// Webviews whose blocking has been removed (whitelisted domain, temporary disable, OAuth flow).
     private let exemptedWebViews = NSHashTable<WKWebView>.weakObjects()
@@ -236,7 +238,7 @@ public final class ContentBlockerManager: NSObject {
             await rebuild()
             applyToSharedConfiguration()
             applyToExistingWebViews()
-            cbLog.info("Filter lists updated and recompiled")
+            cbLog.notice("Filter lists updated and recompiled")
         }
         settings.adBlockerLastUpdate = Date()
         return updated
@@ -261,14 +263,27 @@ public final class ContentBlockerManager: NSObject {
         updateTimer?.invalidate()
 
         // Immediate check: only lists whose own expiry has elapsed are fetched (conditional GET).
-        Task { await updateFilterLists() }
+        Task { await updateFilterListsWhenOutOfUse() }
 
         updateTimer = Timer.scheduledTimer(withTimeInterval: Self.updateCheckInterval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                await self?.updateFilterLists()
+                await self?.updateFilterListsWhenOutOfUse()
             }
         }
         updateTimer?.tolerance = 15 * 60
+    }
+
+    /// One changed list recompiles them all, and while that runs the main thread stalls on and off for some
+    /// twenty seconds (measured at a launch and at an hourly check, on an 8 GB Mac short of memory: gaps of up to
+    /// 4.8 s; a launch with no list due had none). So a check that finds the person using the app leaves the work
+    /// to a later one, until the lists have gone `updateDeadline` without a check.
+    private func updateFilterListsWhenOutOfUse() async {
+        if host?.isInUse == true, let last = settings.adBlockerLastUpdate,
+           Date().timeIntervalSince(last) < Self.updateDeadline {
+            cbLog.notice("Filter list check put off: the app is in use")
+            return
+        }
+        await updateFilterLists()
     }
 
     /// Replaces the person's own cosmetic filters (`host##selector` lines). Only this small list
