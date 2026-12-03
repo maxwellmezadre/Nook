@@ -432,12 +432,20 @@ public final class TabsController {
         window.spaceID.map(displayOrder(inSpace:)) ?? []
     }
 
-    /// The extension adapters keep this per space until Observation reports a change
-    /// (`ExtensionTabOrder.swift` in the app), so it must read only observed state.
     public func displayOrder(inSpace spaceID: UUID) -> [UUID] {
         guard let owner = owner(ofSpace: spaceID) else { return [] }
         let favorites = tree(owner).favorites(of: spaceID).map(\.id)
         return favorites + rows(space: spaceID).filter { !$0.item.isFolder }.map(\.item.id)
+    }
+
+    /// `displayOrder(inSpace:)` with the tabs in closed folders and under closed parent tabs:
+    /// what extensions see, as in Chrome. WebKit drops a window's whole tab list when its active
+    /// tab is not in it. The extension adapters keep this per space until Observation reports a
+    /// change (`ExtensionTabOrder.swift` in the app), so it must read only observed state.
+    public func allTabs(inSpace spaceID: UUID) -> [UUID] {
+        guard let owner = owner(ofSpace: spaceID) else { return [] }
+        let favorites = tree(owner).favorites(of: spaceID).map(\.id)
+        return favorites + tree(owner).allRows(space: spaceID).filter { !$0.item.isFolder }.map(\.item.id)
     }
 
     public func isVisibleInAnyWindow(_ itemID: UUID) -> Bool {

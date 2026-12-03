@@ -5,13 +5,22 @@ extension TabTree {
     /// Sidebar rows for one space: the pinned section, then the tabs section. The children of a
     /// folder or a parent tab appear only while it is open.
     public func visibleRows(space spaceID: UUID, openFolders: Set<UUID>) -> [Row] {
+        rows(space: spaceID) { openFolders.contains($0) }
+    }
+
+    /// Every row of one space in sidebar order, as if every folder and parent tab were open.
+    public func allRows(space spaceID: UUID) -> [Row] {
+        rows(space: spaceID) { _ in true }
+    }
+
+    private func rows(space spaceID: UUID, isOpen: (UUID) -> Bool) -> [Row] {
         let groups = childrenByParent()
         var rows: [Row] = []
         func walk(_ parent: Parent, depth: Int, section: SidebarSection) {
             for child in groups[parent] ?? [] {
                 let hasChildren = !child.isFolder && groups[.folder(itemID: child.id)] != nil
                 rows.append(Row(item: child, depth: depth, section: section, hasChildren: hasChildren))
-                if child.isFolder || hasChildren, openFolders.contains(child.id) {
+                if child.isFolder || hasChildren, isOpen(child.id) {
                     walk(.folder(itemID: child.id), depth: depth + 1, section: section)
                 }
             }

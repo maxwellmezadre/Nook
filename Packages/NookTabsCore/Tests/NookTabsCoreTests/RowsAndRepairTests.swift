@@ -23,6 +23,27 @@ struct RowsTests {
         #expect(open.map(\.section) == [.pinned, .pinned, .pinned, .pinned, .tabs])
     }
 
+    @Test func allRowsIncludeChildrenOfClosedFoldersAndParentTabs() {
+        var f = Fixture()
+        let pinned = Parent.pinned(spaceID: f.spaceA)
+        let tabs = Parent.tabs(spaceID: f.spaceA)
+        let outer = f.folder("outer", in: pinned)
+        let inner = f.folder("inner", in: .folder(itemID: outer))
+        f.tab("deep", in: .folder(itemID: inner))
+        f.tab("p1", in: pinned)
+        let parent = f.tab("parent", in: tabs)
+        f.tab("child", in: .folder(itemID: parent))
+        f.tab("t1", in: tabs)
+
+        let all = f.tree.allRows(space: f.spaceA)
+        #expect(all.map(\.item.displayTitle) == ["outer", "inner", "deep", "p1", "parent", "child", "t1"])
+        #expect(all.map(\.depth) == [0, 1, 2, 0, 0, 1, 0])
+        #expect(all.map(\.section) == [.pinned, .pinned, .pinned, .pinned, .tabs, .tabs, .tabs])
+        // The sidebar's rows still follow the open folders.
+        let closed = f.tree.visibleRows(space: f.spaceA, openFolders: [])
+        #expect(closed.map(\.item.displayTitle) == ["outer", "p1", "parent", "t1"])
+    }
+
     @Test func dropTargetResolvesParentAndNeighbor() {
         var f = Fixture()
         let tabs = Parent.tabs(spaceID: f.spaceA)
