@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cross-origin styles</title>
+<!-- The w3.org sheet sets a white body but sends no CORS header, so Dark Reader can only read it through Nook. -->
+<link rel="stylesheet" href="https://www.w3.org/StyleSheets/TR/2016/base.css">
+<!-- A second origin on the local network: Dark Reader refuses http and ports itself. cross.css makes .card white. -->
+<link rel="stylesheet" href="http://localhost:8766/cross.css">
+</head>
+<body>
+<h1>Cross-origin styles</h1>
+<p class="card">A card the other origin paints white.</p>
+</body>
+</html>

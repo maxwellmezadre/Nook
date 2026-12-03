@@ -1,0 +1,67 @@
+// Licensed under GPL-3.0. See LICENSE.
+//
+//  DarkSitesFetchPolicyCheck.swift
+//  Nook
+//
+//  What Dark Reader may ask Nook to fetch for a page:
+//
+//    swiftc Packages/NookWeb/Sources/NookWeb/LocalNetworkHost.swift \
+//           Packages/NookWeb/Sources/NookWeb/DarkSitesFetchPolicy.swift \
+//           Packages/NookWeb/Checks/DarkSitesFetchPolicyCheck.swift -o /tmp/dsfp && /tmp/dsfp
+//
+
+import Foundation
+
+@main
+struct DarkSitesFetchPolicyCheck {
+    static func main() {
+        let page = URL(string: "https://www.mercadolivre.com.br/")!, local = URL(string: "http://192.168.0.10/")!
+        precondition(DarkSitesFetchPolicy.allows(URL(string: "https://http2.mlstatic.com/a.css")!, pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allows(URL(string: "file:///etc/passwd")!, pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allows(URL(string: "data:text/css,a{}")!, pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allows(URL(string: "ftp://example.com/a.css")!, pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allows(URL(string: "https://user:pw@example.com/a.css")!, pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allows(URL(string: "http://192.168.0.1/style.css")!, pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allows(URL(string: "http://localhost:8080/a.css")!, pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allows(URL(string: "http://0.0.0.0/a.css")!, pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allows(URL(string: "http://[::]/a.css")!, pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allows(URL(string: "http://[::1]/a.css")!, pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allows(URL(string: "http://router.local/a.css")!, pageURL: page))
+        precondition(DarkSitesFetchPolicy.allows(URL(string: "http://192.168.0.10/a.css")!, pageURL: local))
+        precondition(!DarkSitesFetchPolicy.allowsRemoteAddress("10.0.0.1", pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allowsRemoteAddress("::1", pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allowsRemoteAddress("fe80::1%en0", pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allowsRemoteAddress("0.0.0.0", pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allowsRemoteAddress("::", pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allowsRemoteAddress("127.0.0.1:8080", pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allowsRemoteAddress("[::1]:443", pageURL: page))
+        precondition(!DarkSitesFetchPolicy.allowsRemoteAddress("::ffff:10.0.0.1", pageURL: page))
+        precondition(DarkSitesFetchPolicy.allowsRemoteAddress("10.0.0.1", pageURL: local))
+        precondition(DarkSitesFetchPolicy.allowsRemoteAddress("151.101.1.1", pageURL: page))
+        precondition(DarkSitesFetchPolicy.allowsRemoteAddress("151.101.1.1:443", pageURL: page))
+        precondition(DarkSitesFetchPolicy.allowsRemoteAddress("2606:4700::1111", pageURL: page))
+        precondition(DarkSitesFetchPolicy.accepts(mimeType: "text/css", kind: "css"))
+        precondition(!DarkSitesFetchPolicy.accepts(mimeType: "text/html", kind: "css"))
+        precondition(DarkSitesFetchPolicy.accepts(mimeType: "image/webp", kind: "image"))
+        precondition(!DarkSitesFetchPolicy.accepts(mimeType: "application/json", kind: "image"))
+        precondition(!DarkSitesFetchPolicy.accepts(mimeType: nil, kind: "css"))
+        precondition(!DarkSitesFetchPolicy.accepts(mimeType: "text/css", kind: "other"))
+
+        // CSS comes back as UTF-8 whatever the page declared.
+        let latin1 = Data("a::before{content:\"caf\u{E9}\"}".utf8CSSBytes(.isoLatin1))
+        precondition(DarkSitesFetchPolicy.utf8CSS(latin1, textEncodingName: "iso-8859-1").flatMap { String(data: $0, encoding: .utf8) }
+                     == "a::before{content:\"caf\u{E9}\"}")
+        let declared = Data("@charset \"iso-8859-1\";a::before{content:\"caf\u{E9}\"}".utf8CSSBytes(.isoLatin1))
+        precondition(DarkSitesFetchPolicy.utf8CSS(declared, textEncodingName: nil).flatMap { String(data: $0, encoding: .utf8) }?
+            .hasSuffix("caf\u{E9}\"}") == true)
+        precondition(DarkSitesFetchPolicy.utf8CSS(Data("a{}".utf8), textEncodingName: "utf-8") == Data("a{}".utf8))
+        precondition(DarkSitesFetchPolicy.utf8CSS(Data([0xEF, 0xBB, 0xBF]) + Data("a{}".utf8), textEncodingName: nil) == Data("a{}".utf8))
+        precondition(DarkSitesFetchPolicy.utf8CSS(Data([0xFF, 0xFE, 0x61]), textEncodingName: nil) == nil)          // not UTF-8, undeclared
+        precondition(DarkSitesFetchPolicy.utf8CSS(Data("a{}".utf8), textEncodingName: "no-such-charset") == nil)   // unknown name
+        print("DarkSitesFetchPolicyCheck: ok")
+    }
+}
+
+private extension String {
+    func utf8CSSBytes(_ encoding: String.Encoding) -> Data { data(using: encoding)! }
+}
