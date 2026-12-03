@@ -73,6 +73,8 @@ public enum DarkSites {
         var darkened = false
         /// Bumped by each switch and each new document: only the latest switch calls the page and fades.
         var generation = 0
+        /// Bumped by each live refresh, so a page read that finishes after a newer refresh is dropped.
+        var refreshes = 0
         #if os(macOS)
         /// The snapshot laid over the web view while a switch runs.
         var overlay: NSImageView?
@@ -154,6 +156,8 @@ public enum DarkSites {
                 var mode = await mode(for: url, in: webView, settings: settings)
                 guard webView.url == url else { return }
                 let page = page(webView)
+                page.refreshes += 1
+                let ticket = page.refreshes
                 if mode == .detect(nil) {
                     switch page.mode {
                     case .detect(let known?):
@@ -168,7 +172,8 @@ public enum DarkSites {
                         let generation = page.generation
                         let raw = try? await webView.callAsyncJavaScript("return globalThis.__nookDarkSites?.readPageVerdict()",
                                                                          arguments: [:], in: nil, contentWorld: world)
-                        guard webView.url == url, page.generation == generation else { return }
+                        // A newer refresh or switch, or a new document, came meanwhile: it decides.
+                        guard webView.url == url, page.generation == generation, page.refreshes == ticket else { return }
                         if let value = (raw as? String).flatMap(DarkSiteVerdict.init(rawValue:)) {
                             if webView.configuration.websiteDataStore.isPersistent, let host = url.host {
                                 settings.recordDarkSiteVerdict(value, for: host)
@@ -276,9 +281,10 @@ public enum DarkSites {
     }
 
     /// A new document in the main frame: its frames start over, and a switch still running was
-    /// for the old one, so it stops and its snapshot goes.
-    private static func startDocument(_ page: Page) {
-        page.frames = []
+    /// for the old one, so it stops and its snapshot goes. A page back from the back-forward cache
+    /// keeps the frames: its subframes may have asked before it did, and a stale entry only fails.
+    private static func startDocument(_ page: Page, restored: Bool) {
+        if !restored { page.frames = [] }
         page.generation += 1
         #if os(macOS)
         page.overlay?.removeFromSuperview()
@@ -311,7 +317,7 @@ public enum DarkSites {
             case "config":
                 let page = DarkSites.page(webView)
                 if frame.isMainFrame {
-                    DarkSites.startDocument(page)
+                    DarkSites.startDocument(page, restored: body["restored"] as? Bool == true)
                 } else {
                     // WebKit gives a frame no public identity, so a frame that reloads comes back as
                     // a new entry. shortcut: only the newest 64 are kept; key them by frame if

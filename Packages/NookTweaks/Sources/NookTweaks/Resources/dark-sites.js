@@ -512,7 +512,7 @@
 
   if (bridge) {
     DarkReader.setFetchMethod(fetchThroughNook);
-    const configure = (verdict) => bridge.postMessage({ type: 'config', verdict }).then((c) => {
+    const configure = (restore) => bridge.postMessage({ type: 'config', ...restore }).then((c) => {
       fixes.css = c.fixesCSS || '';
       // "detect" darkens until the page is measured, unless it is already known to be dark.
       setMode(c.mode === 'on' || (c.mode === 'detect' && c.verdict !== 'dark') ? 'on' : 'off');
@@ -521,10 +521,10 @@
     }, () => {});
     configure();
     // A page back from the back-forward cache runs no script again, and the switches made while
-    // it was away never reached it: it asks again, as a new document. The main frame sends its
-    // own look, read as it comes back, so the answer neither waits for a check nor flips it twice.
+    // it was away never reached it: every frame asks again. The main frame sends its own look,
+    // read as it comes back, so the answer neither waits for a check nor flips it twice.
     addEventListener('pageshow', (e) => {
-      if (e.persisted) configure(window === window.top ? readPageVerdict() : undefined);
+      if (e.persisted) configure({ restored: true, verdict: window === window.top ? readPageVerdict() : undefined });
     });
   }
 
