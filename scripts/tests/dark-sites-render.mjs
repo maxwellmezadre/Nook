@@ -1,0 +1,89 @@
+// Renders fixtures/dark-sites/marca-viva.html in Playwright's WebKit with darkreader.js and
+// dark-sites.js in the page and its iframe, turns them on, and checks which areas turn dark and
+// which keep the site's own colours. Saves a screenshot under $TMPDIR for a person to look at.
+//   node scripts/tests/dark-sites-render.mjs
+// Needs the Playwright CLI under /opt/homebrew (for playwright-core) and its WebKit 2359.
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const modules = '/opt/homebrew/lib/node_modules/@playwright/cli/node_modules/';
+const exe = path.join(os.homedir(), 'Library/Caches/ms-playwright/webkit-2359/pw_run.sh');
+let webkit;
+try { ({ webkit } = createRequire(modules)('playwright-core')); } catch {
+  console.error(`dark-sites-render: playwright-core not found under ${modules} (install the Playwright CLI with Homebrew's npm)`);
+  process.exit(1);
+}
+if (!fs.existsSync(exe)) {
+  console.error(`dark-sites-render: Playwright WebKit not found at ${exe}`);
+  process.exit(1);
+}
+
+const root = new URL('../..', import.meta.url).pathname;
+const res = root + 'Packages/NookTweaks/Sources/NookTweaks/Resources/';
+const scripts = ['darkreader.js', 'dark-sites.js'].map((f) => fs.readFileSync(res + f, 'utf8'));
+const shot = path.join(process.env.TMPDIR || os.tmpdir(), 'nook-dark-sites-render.png');
+
+// Relative luminance of an rgb() or rgba() string.
+function lum(s) {
+  const [r, g, b] = s.match(/[\d.]+/g).slice(0, 3).map((v) => {
+    v /= 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+const fails = [];
+const is = (what, got, want) => { if (got !== want) fails.push(`${what}: ${got}, expected ${want}`); };
+const below = (what, got, max) => { if (!(lum(got) < max)) fails.push(`${what}: ${got} (luminance ${lum(got).toFixed(3)}), expected below ${max}`); };
+const above = (what, got, min) => { if (!(lum(got) > min)) fails.push(`${what}: ${got} (luminance ${lum(got).toFixed(3)}), expected above ${min}`); };
+
+const browser = await webkit.launch({ executablePath: exe });
+try {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
+  page.on('pageerror', (e) => fails.push(`page error: ${e.message}`));
+  await page.goto('file://' + root + 'scripts/tests/fixtures/dark-sites/marca-viva.html');
+  const frame = await (await page.$('#frame')).contentFrame();
+  for (const f of [page.mainFrame(), frame]) {
+    for (const content of scripts) await f.addScriptTag({ content });
+    await f.evaluate(() => globalThis.__nookDarkSites.setMode('on'));
+  }
+  await page.waitForTimeout(500);   // Dark Reader analyses the tile's picture asynchronously
+  await page.click('#addLate');
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.screenshot({ path: shot });
+  console.log('screenshot:', shot);
+
+  const bg = (sel) => page.$eval(sel, (e) => getComputedStyle(e).backgroundColor);
+  const fg = (sel) => page.$eval(sel, (e) => getComputedStyle(e).color);
+  is('#header background', await bg('#header'), 'rgb(255, 230, 0)');
+  is('#brandName text (inherited from the page: its own colour)', await fg('#brandName'), 'rgb(17, 17, 17)');
+  is('#search background (inside the brand: as designed)', await bg('#search'), 'rgb(255, 255, 255)');
+  is('#search text', await fg('#search'), 'rgb(51, 51, 51)');
+  below('#menu background (a menu over the page turns dark)', await bg('#menu'), 0.1);
+  above('#item text', await fg('#item'), 0.6);
+  is('#promo background (vivid inside the menu: kept)', await bg('#promo'), 'rgb(52, 131, 250)');
+  is('#promo text', await fg('#promo'), 'rgb(255, 255, 255)');
+  below('body background', await bg('body'), 0.05);
+  below('#card background', await bg('#card'), 0.1);
+  is('#yellowBtn background', await bg('#yellowBtn'), 'rgb(255, 216, 20)');
+  is('#tileTitle text (text on a picture keeps its colour)', await fg('#tileTitle'), 'rgb(15, 17, 17)');
+  below('#late background (added after load)', await bg('#late'), 0.1);
+  is('#lateVivid background', await bg('#lateVivid'), 'rgb(255, 122, 0)');
+  below('iframe body background', await frame.$eval('body', (e) => getComputedStyle(e).backgroundColor), 0.05);
+
+  // Off leaves no mark behind (data-nook-dark belongs to setMode).
+  await page.evaluate(() => globalThis.__nookDarkSites.setMode('off'));
+  const left = await page.$$eval('*', (all) => all.flatMap((e) => e.getAttributeNames().filter((a) => a.startsWith('data-nook-'))));
+  if (left.length) fails.push(`after off: ${left.join(', ')} still on the page`);
+  is('#header background after off', await bg('#header'), 'rgb(255, 230, 0)');
+  is('#card background after off', await bg('#card'), 'rgb(255, 255, 255)');
+} finally {
+  await browser.close();
+}
+if (fails.length) {
+  console.error('dark-sites-render: FAIL\n  ' + fails.join('\n  '));
+  process.exit(1);
+}
+console.log('dark-sites-render: ok');

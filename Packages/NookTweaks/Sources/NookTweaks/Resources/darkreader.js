@@ -5353,6 +5353,10 @@
                     const {property, value, important} = dec;
                     if (value) {
                         ruleText += ` ${property}: ${value}${important ? " !important" : ""};`;
+                        // Nook patch P4: the page's own text colour, for kept areas that inherit it.
+                        if (property === "color" && dec.sourceValue) {
+                            ruleText += ` --nook-color: ${dec.sourceValue}${important ? " !important" : ""};`;
+                        }
                     }
                 }
                 ruleText += " }";

@@ -3,8 +3,9 @@
 // runtime touches nothing until called or answered by Nook, so scripts/check-dark-sites.mjs
 // runs this file in a bare node vm.
 (function () {
-  // Keeps an element out of Dark Reader's rules. Task 5 settles the final value.
-  const SCOPE = ':where(:not([data-nook-brand], [data-nook-brand] *))';
+  // Keeps an element out of Dark Reader's rules. The marker below writes data-nook-keep on every
+  // element whose nearest mark is a brand or a picture area, so the test is on the element alone.
+  const SCOPE = ':where(:not([data-nook-keep]))';
 
   // A brand colour: saturated, neither near-black nor near-white, and mostly opaque.
   function isVivid(r, g, b, a = 1) {
@@ -154,6 +155,11 @@
   // Dark Reader's defaults: background #181a1b, text #e8e6e3.
   const THEME = { mode: 1, brightness: 100, contrast: 100, sepia: 0, grayscale: 0 };
   const fixes = { url: [], invert: [], css: '', ignoreInlineStyle: [], ignoreImageAnalysis: [], ignoreCSSUrl: [] };
+  // A kept area inherits the darkened text colour and the dark color-scheme from the page around
+  // it, so its topmost element gets the page's own back. --nook-color comes from patch P4; with no
+  // page rule up the tree the page's colour was the default black. Zero specificity: any page rule
+  // on the element itself still wins.
+  const KEEP_CSS = ':where([data-nook-keep]:not([data-nook-keep] > *)) { color: var(--nook-color, #000); color-scheme: light; }\n';
   // Present only in Nook's isolated world; a test page drives setMode without it.
   const bridge = globalThis.webkit?.messageHandlers?.nookDarkSites;
   let darkened = false, cspChecked = false;
@@ -231,6 +237,134 @@
     }).observe(document, { childList: true, subtree: true });
   }
 
+  // Marca viva marker (design.md, "Marca viva", steps 2, 4 and 5). Each element gets at most one
+  // mark: data-nook-brand (vivid background), data-nook-picture (background picture) or
+  // data-nook-overlay (laid out over the page from inside a brand or picture area). The nearest
+  // mark at or above an element decides, which CSS cannot say, so the marker also writes the
+  // outcome, data-nook-keep, on every element whose nearest mark is a brand or a picture.
+  const KEEP = 'data-nook-keep', BRAND = 'data-nook-brand', PICTURE = 'data-nook-picture', OVERLAY = 'data-nook-overlay';
+  let stopMarking = null;
+
+  const markOf = (el) => (el.hasAttribute(BRAND) ? BRAND : el.hasAttribute(PICTURE) ? PICTURE
+    : el.hasAttribute(OVERLAY) ? OVERLAY : '');
+
+  // The brand or picture area el sits in, or null when an overlay is nearer or there is none.
+  function keptBy(el, decided) {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const m = decided.has(p) ? decided.get(p) : markOf(p);
+      if (m) return m === OVERLAY ? null : p;
+    }
+    return null;
+  }
+
+  function startMarker() {
+    if (stopMarking) return;
+    const trees = new Set(), checks = new Set(), candidates = new Set(), observed = new WeakSet();
+    let frame = 0;
+    const queue = (set, el) => {
+      set.add(el);
+      if (!frame) frame = requestAnimationFrame(pass);
+    };
+
+    // Reads only: which mark el should carry. kept is the area el sits in (see keptBy).
+    function decide(el, kept) {
+      const cs = getComputedStyle(el);
+      const c = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(cs.backgroundColor);
+      const vivid = !!c && isVivid(+c[1], +c[2], +c[3], c[4] === undefined ? 1 : +c[4]);
+      const picture = !vivid && el !== document.documentElement && el !== document.body && cs.backgroundImage.includes('url(');
+      // Popovers and dialogs are positioned fixed or absolute by WebKit's own styles.
+      const over = !!kept && (cs.position === 'absolute' || cs.position === 'fixed');
+      if (over) candidates.add(el);
+      if (!vivid && !picture && !over) return '';
+      const r = el.getBoundingClientRect(), laidOut = el.getClientRects().length > 0;
+      // A box that is laid out but empty paints no background. One not laid out at all (inside
+      // display: none) is marked now, so it is right when it shows: a hidden positioned element
+      // in a brand area is most often a menu that will open over the page.
+      if (laidOut && (!r.width || !r.height)) return '';
+      if (vivid) return BRAND;
+      if (picture) return r.width * r.height < 0.5 * innerWidth * innerHeight ? PICTURE : '';
+      if (!laidOut) return OVERLAY;
+      const k = kept.getBoundingClientRect();
+      return r.width && (r.left < k.left - 1 || r.top < k.top - 1 || r.right > k.right + 1 || r.bottom > k.bottom + 1)
+        ? OVERLAY : '';
+    }
+
+    function scan(el, kept, decided) {
+      let m = decided.get(el);
+      if (m === undefined) decided.set(el, m = decide(el, kept));
+      const inner = m === OVERLAY ? null : m ? el : kept;
+      for (let c = el.firstElementChild; c; c = c.nextElementSibling) scan(c, inner, decided);
+    }
+
+    // Writes data-nook-keep from el down, given whether el's parent is kept.
+    function resolve(el, keep) {
+      const m = markOf(el);
+      if (m) keep = m !== OVERLAY;
+      if (keep !== el.hasAttribute(KEEP)) keep ? el.setAttribute(KEEP, '') : el.removeAttribute(KEEP);
+      for (let c = el.firstElementChild; c; c = c.nextElementSibling) resolve(c, keep);
+    }
+
+    // Every read before any write, so layout runs once per pass.
+    function pass() {
+      frame = 0;
+      const decided = new Map(), dirty = [];
+      for (const el of trees) if (el.isConnected) { scan(el, keptBy(el, decided), decided); dirty.push(el); }
+      for (const el of checks) if (el.isConnected && !decided.has(el)) decided.set(el, decide(el, keptBy(el, decided)));
+      trees.clear();
+      for (const [el, m] of decided) {
+        const old = markOf(el);
+        if (m !== old) {
+          if (old) el.removeAttribute(old);
+          if (m) el.setAttribute(m, '');
+          dirty.push(el);
+          // A new brand or picture area seen through a class or style change: the menus inside
+          // it are looked for in the next frame.
+          if (checks.has(el) && m && m !== OVERLAY) queue(trees, el);
+        }
+        if ((m || candidates.has(el)) && !observed.has(el)) { observed.add(el); sizes.observe(el); }
+      }
+      checks.clear();
+      for (const el of dirty) resolve(el, !!el.parentElement?.hasAttribute(KEEP));
+      for (const c of candidates) if (!c.isConnected) { candidates.delete(c); sizes.unobserve(c); observed.delete(c); }
+    }
+
+    // class and style only: the marker's own data-nook-* writes never come back as work.
+    const changes = new MutationObserver((records) => {
+      for (const r of records) {
+        if (r.type === 'attributes') queue(checks, r.target);
+        else for (const n of r.addedNodes) if (n.nodeType === 1) queue(trees, n);
+      }
+    });
+    // A marked area that changes size can change the overlays inside it.
+    const sizes = new ResizeObserver((entries) => {
+      for (const { target } of entries) {
+        if (!target.isConnected) { sizes.unobserve(target); observed.delete(target); candidates.delete(target); continue; }
+        queue(checks, target);
+        for (const c of candidates) if (target.contains(c)) queue(checks, c);
+      }
+    });
+    // Elements parsed before their stylesheet arrived are measured again once it has.
+    const loaded = () => queue(trees, document.documentElement);
+    changes.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+    if (document.readyState !== 'complete') addEventListener('load', loaded, { once: true });
+    trees.add(document.documentElement);
+    pass();
+    stopMarking = () => {
+      changes.disconnect();
+      sizes.disconnect();
+      cancelAnimationFrame(frame);
+      removeEventListener('load', loaded);
+    };
+  }
+
+  function stopMarker() {
+    if (!stopMarking) return;
+    stopMarking();
+    stopMarking = null;
+    const marks = [KEEP, BRAND, PICTURE, OVERLAY];
+    for (const el of document.querySelectorAll(marks.map((a) => `[${a}]`).join(','))) marks.forEach((a) => el.removeAttribute(a));
+  }
+
   // Resolves once the new colours are painted (at once in a hidden page, which paints nothing).
   function setMode(mode) {
     const root = document.documentElement;
@@ -241,13 +375,16 @@
         if (inlineStylesBlocked()) adoptBlockedStyles();
       }
       root.setAttribute('data-nook-dark', '');
+      // Before Dark Reader, so its first darkened paint already leaves brand areas alone.
+      startMarker();
       // The page-world proxy answers with __darkreader__inlineScriptsAllowed, which Dark Reader
       // may have missed when the proxy was injected.
       document.dispatchEvent(new CustomEvent('__nookDarkSites__proxyPing'));
-      DarkReader.enable(THEME, fixes);
+      DarkReader.enable(THEME, { ...fixes, css: KEEP_CSS + fixes.css });
     } else if (mode === 'off' && darkened) {
       darkened = false;
       DarkReader.disable();
+      stopMarker();
       root.removeAttribute('data-nook-dark');
     }
     return new Promise((resolve) => {
@@ -280,5 +417,5 @@
     }, () => {});
   }
 
-  globalThis.__nookDarkSites = { isVivid, SCOPE, scopeSelector, scopeCSS, pageVerdict, setMode };
+  globalThis.__nookDarkSites = { isVivid, SCOPE, scopeSelector, scopeCSS, pageVerdict, setMode, startMarker, stopMarker };
 })();

@@ -179,6 +179,7 @@ extra "scripts/tests/history-regression.sh" 300 xcrun /bin/bash scripts/tests/hi
 local_only "scripts/tests/check-browser-windows.py" \
   "needs a Debug build in build-prototype and launches app copies through LaunchServices" \
   python3 python3 scripts/tests/check-browser-windows.py build-prototype
+local_only "scripts/tests/dark-sites-render.mjs" "needs Playwright WebKit (Playwright CLI under /opt/homebrew)" node node scripts/tests/dark-sites-render.mjs
 
 echo
 echo "$pass passed, $fail failed, $skip skipped in $(($(date +%s) - started)) s"

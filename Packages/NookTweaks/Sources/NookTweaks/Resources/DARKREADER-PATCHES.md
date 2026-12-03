@@ -12,6 +12,10 @@ They call `globalThis.__nookDarkSites` (defined by `dark-sites.js`) and do nothi
   `getModifiedFallbackStyle` and `getInlineOverrideStyle` are wrapped (the upstream bodies keep their
   name plus an `Upstream` suffix) so their result goes through `__nookDarkSites?.scopeCSS`.
   The `:root { --darkreader-... }` variables rules are not touched.
+- P4 `setRule`: a rule that sets `color` also sets `--nook-color` to the page's own value
+  (`sourceValue`, same `!important`). `dark-sites.js` gives the topmost element of each kept area
+  `color: var(--nook-color, #000)` (through the fixes CSS), so text that inherits its colour from
+  the darkened page around a brand area keeps the page's colour.
 - P3 `createStaticStyleOverrides` block that created `darkreader--proxy` (the
   `createOrUpdateScript("darkreader--proxy")` ... `proxyScript.remove()` block) is removed. Nook
   injects `darkreader-proxy.js` itself.

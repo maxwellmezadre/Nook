@@ -8,6 +8,7 @@ const root = new URL('..', import.meta.url).pathname;
 const res = root + 'Packages/NookTweaks/Sources/NookTweaks/Resources/';
 const ctx = vm.createContext({}); vm.runInContext(readFileSync(res + 'dark-sites.js', 'utf8'), ctx);
 const N = ctx.__nookDarkSites, S = N.SCOPE;
+assert.equal(S, ':where(:not([data-nook-keep]))');   // the marker writes data-nook-keep (see dark-sites.js)
 assert(N.isVivid(255, 230, 0));                       // Mercado Livre yellow #FFE600
 assert(N.isVivid(255, 216, 20));                      // Amazon button #FFD814
 assert(!N.isVivid(255, 255, 255) && !N.isVivid(245, 245, 245) && !N.isVivid(0, 0, 0));
@@ -40,6 +41,7 @@ assert(dr.includes('4.9.135') || readFileSync(res + 'DARKREADER-PATCHES.md', 'ut
 assert.equal((dr.match(/__nookDarkSites\?\.isVivid/g) || []).length, 2, 'P1 in both colour functions');
 assert(dr.includes('__nookDarkSites?.scopeSelector') && dr.includes('__nookDarkSites?.scopeCSS'), 'P2');
 assert(!dr.includes('createOrUpdateScript("darkreader--proxy")'), 'P3');
+assert(dr.includes('--nook-color: ${dec.sourceValue}'), 'P4');
 assert(!/dispatchEvent\(\s*new CustomEvent\("__darkreader__cleanUp"/.test(dr), 'P3 cleanUp');
 const g = vm.createContext({});
 vm.runInContext('globalThis.window = globalThis; globalThis.self = globalThis; globalThis.document = { hidden: false, addEventListener() {} }; globalThis.location = { hostname: "", href: "" }; globalThis.crypto = { randomUUID() { return "x"; } };', g);
