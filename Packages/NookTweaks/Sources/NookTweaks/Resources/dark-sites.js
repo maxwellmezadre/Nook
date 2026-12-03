@@ -512,13 +512,20 @@
 
   if (bridge) {
     DarkReader.setFetchMethod(fetchThroughNook);
-    bridge.postMessage({ type: 'config' }).then((c) => {
+    const configure = (verdict) => bridge.postMessage({ type: 'config', verdict }).then((c) => {
       fixes.css = c.fixesCSS || '';
       // "detect" darkens until the page is measured, unless it is already known to be dark.
-      if (c.mode === 'on' || (c.mode === 'detect' && c.verdict !== 'dark')) setMode('on');
+      setMode(c.mode === 'on' || (c.mode === 'detect' && c.verdict !== 'dark') ? 'on' : 'off');
       // Only the main frame speaks for the site.
       if (c.mode === 'detect' && window === window.top) detect(c.verdict || null);
     }, () => {});
+    configure();
+    // A page back from the back-forward cache runs no script again, and the switches made while
+    // it was away never reached it: it asks again, as a new document. The main frame sends its
+    // own look, read as it comes back, so the answer neither waits for a check nor flips it twice.
+    addEventListener('pageshow', (e) => {
+      if (e.persisted) configure(window === window.top ? readPageVerdict() : undefined);
+    });
   }
 
   globalThis.__nookDarkSites = { isVivid, fillsWithPicture, SCOPE, scopeSelector, scopeCSS, pageVerdict, readPageVerdict,

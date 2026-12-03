@@ -65,8 +65,10 @@ public enum DarkSites {
 
     /// What one web view's current document has told us.
     private final class Page {
-        /// Every frame that asked for its config, so a live change reaches each one.
+        /// The subframes that asked for their config, so a live change reaches each one.
         var frames: [WKFrameInfo] = []
+        /// The mode the main frame was last given.
+        var mode: DarkSitesMode = .off
         /// The main frame's look, or the look it is switching to.
         var darkened = false
         /// Bumped by each switch and each new document: only the latest switch calls the page and fades.
@@ -149,8 +151,34 @@ public enum DarkSites {
         for webView in webViews.allObjects {
             guard let url = webView.url else { continue }
             Task {
-                let mode = await mode(for: url, in: webView, settings: settings)
-                guard webView.url == url, isDarkened(webView) != darkens(mode) else { return }
+                var mode = await mode(for: url, in: webView, settings: settings)
+                guard webView.url == url else { return }
+                let page = page(webView)
+                if mode == .detect(nil) {
+                    switch page.mode {
+                    case .detect(let known?):
+                        // Measured on this page already; a private window keeps no verdict.
+                        mode = .detect(known)
+                    case .detect(nil):
+                        // Its detector is still at work.
+                        break
+                    case .off, .on:
+                        // The detector never ran here (switch off, Nook light, the site's own choice):
+                        // the page's own look is read first, so a dark site is never darkened blindly.
+                        let generation = page.generation
+                        let raw = try? await webView.callAsyncJavaScript("return globalThis.__nookDarkSites?.readPageVerdict()",
+                                                                         arguments: [:], in: nil, contentWorld: world)
+                        guard webView.url == url, page.generation == generation else { return }
+                        if let value = (raw as? String).flatMap(DarkSiteVerdict.init(rawValue:)) {
+                            if webView.configuration.websiteDataStore.isPersistent, let host = url.host {
+                                settings.recordDarkSiteVerdict(value, for: host)
+                            }
+                            mode = .detect(value)
+                        }
+                    }
+                }
+                page.mode = mode
+                guard isDarkened(webView) != darkens(mode) else { return }
                 await transition(webView, to: mode)
             }
         }
@@ -163,6 +191,7 @@ public enum DarkSites {
         let on = darkens(mode)
         page.generation += 1
         let generation = page.generation
+        page.mode = mode
         setDarkened(webView, on)
         #if os(macOS)
         // A switch still running keeps its snapshot, which shows the look from before both.
@@ -281,15 +310,33 @@ public enum DarkSites {
             switch body["type"] as? String {
             case "config":
                 let page = DarkSites.page(webView)
-                if frame.isMainFrame { DarkSites.startDocument(page) }
-                page.frames.append(frame)
+                if frame.isMainFrame {
+                    DarkSites.startDocument(page)
+                } else {
+                    // WebKit gives a frame no public identity, so a frame that reloads comes back as
+                    // a new entry. shortcut: only the newest 64 are kept; key them by frame if
+                    // WebKit ever exposes a frame id.
+                    page.frames.append(frame)
+                    if page.frames.count > 64 { page.frames.removeFirst(page.frames.count - 64) }
+                }
                 guard let settings, let url = webView.url else {
                     if frame.isMainFrame { DarkSites.setDarkened(webView, false) }
                     return (["mode": "off", "verdict": NSNull(), "fixesCSS": ""], nil)
                 }
-                let mode = await DarkSites.mode(for: url, in: webView, settings: settings)
+                var mode = await DarkSites.mode(for: url, in: webView, settings: settings)
+                // A page back from the back-forward cache sends its own look, measured as it came back.
+                if frame.isMainFrame, case .detect(let cached) = mode,
+                   let measured = (body["verdict"] as? String).flatMap(DarkSiteVerdict.init(rawValue:)), measured != cached {
+                    if webView.configuration.websiteDataStore.isPersistent, let host = url.host {
+                        settings.recordDarkSiteVerdict(measured, for: host)
+                    }
+                    mode = .detect(measured)
+                }
                 // A newer document may have asked meanwhile; its own answer sets the state.
-                if frame.isMainFrame, webView.url == url { DarkSites.setDarkened(webView, DarkSites.darkens(mode)) }
+                if frame.isMainFrame, webView.url == url {
+                    page.mode = mode
+                    DarkSites.setDarkened(webView, DarkSites.darkens(mode))
+                }
                 let name: String, verdict: Any
                 switch mode {
                 case .off: (name, verdict) = ("off", NSNull())
@@ -319,9 +366,10 @@ public enum DarkSites {
                 // itself, and only when the verdict changes how it looks.
                 guard let settings, let url = webView.url,
                       case .detect = await DarkSites.mode(for: url, in: webView, settings: settings),
-                      webView.url?.host == host,
-                      DarkSites.isDarkened(webView) != DarkSites.darkens(.detect(value))
+                      webView.url?.host == host
                 else { return (nil, nil) }
+                DarkSites.page(webView).mode = .detect(value)
+                guard DarkSites.isDarkened(webView) != DarkSites.darkens(.detect(value)) else { return (nil, nil) }
                 await DarkSites.transition(webView, to: .detect(value))
                 return (nil, nil)
 
