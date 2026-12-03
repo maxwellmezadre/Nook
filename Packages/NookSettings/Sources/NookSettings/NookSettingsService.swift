@@ -66,6 +66,7 @@ public final class NookSettingsService {
     private let linkPreviewsKey = "settings.linkPreviews"
     private let lookupEnabledKey = "settings.lookupEnabled"
     private let autoPictureInPictureKey = "settings.autoPictureInPicture"
+    private let darkenLightSitesKey = "settings.darkenLightSites"
     private let nestTabsFromLinksKey = "settings.nestTabsFromLinks"
     private let sponsorBlockEnabledKey = "settings.sponsorBlockEnabled"
     private let sponsorBlockCategoryOptionsKey = "settings.sponsorBlockCategoryOptions"
@@ -130,6 +131,48 @@ public final class NookSettingsService {
     /// Kept only while it differs from the switch in Settings, so the site follows that again.
     public func setAutoPictureInPicture(_ on: Bool, for host: String) {
         sitePermissions.update(host) { $0.autoPictureInPicture = on == autoPictureInPicture ? nil : on }
+    }
+
+    public func darkSiteChoice(for host: String?) -> DarkSiteChoice { sitePermissions.darkSiteChoice(for: host) }
+
+    public func setDarkSiteChoice(_ choice: DarkSiteChoice, for host: String) {
+        sitePermissions.update(host) { $0.darkSite = choice == .automatic ? nil : choice }
+    }
+
+    // Not observed: a new verdict must not re-render settings or wake what watches the settings.
+    @ObservationIgnored private let darkSiteVerdictStore = DarkSiteVerdictStore()
+    @ObservationIgnored private var darkSiteVerdicts = DarkSiteVerdicts()
+    @ObservationIgnored private var darkSiteVerdictsLoad: Task<Void, Never>?
+
+    /// Loads the file on first use.
+    public func darkSiteVerdict(for host: String) async -> DarkSiteVerdict? {
+        await loadDarkSiteVerdicts()
+        return darkSiteVerdicts.verdict(for: host)
+    }
+
+    public func recordDarkSiteVerdict(_ verdict: DarkSiteVerdict, for host: String) {
+        Task {
+            await loadDarkSiteVerdicts()
+            darkSiteVerdicts.record(verdict, for: host, now: Date())
+            darkSiteVerdictStore.save(darkSiteVerdicts)
+        }
+    }
+
+    public func clearDarkSiteVerdicts() {
+        Task {
+            await loadDarkSiteVerdicts()
+            darkSiteVerdicts.removeAll()
+            darkSiteVerdictStore.save(darkSiteVerdicts)
+        }
+    }
+
+    private func loadDarkSiteVerdicts() async {
+        if darkSiteVerdictsLoad == nil {
+            darkSiteVerdictsLoad = Task {
+                darkSiteVerdicts = await darkSiteVerdictStore.load()
+            }
+        }
+        await darkSiteVerdictsLoad?.value
     }
 
     /// Empty until `waitForBoosts()` returns on a launch: the file loads off the main thread.
@@ -537,6 +580,13 @@ public final class NookSettingsService {
         }
     }
 
+    /// Darken pages that are light while Nook is dark.
+    public var darkenLightSites: Bool {
+        didSet {
+            userDefaults.set(darkenLightSites, forKey: darkenLightSitesKey)
+        }
+    }
+
     /// A tab opened from a link sits under the page that opened it.
     public var nestTabsFromLinks: Bool {
         didSet {
@@ -652,6 +702,7 @@ public final class NookSettingsService {
             lookupEnabledKey: true,
             sponsorBlockEnabledKey: false,
             autoPictureInPictureKey: false,
+            darkenLightSitesKey: false,
             nestTabsFromLinksKey: true,
         ])
 
@@ -788,6 +839,7 @@ public final class NookSettingsService {
         self.linkPreviews = userDefaults.bool(forKey: linkPreviewsKey)
         self.lookupEnabled = userDefaults.bool(forKey: lookupEnabledKey)
         self.autoPictureInPicture = userDefaults.bool(forKey: autoPictureInPictureKey)
+        self.darkenLightSites = userDefaults.bool(forKey: darkenLightSitesKey)
         self.nestTabsFromLinks = userDefaults.bool(forKey: nestTabsFromLinksKey)
         self.sponsorBlockEnabled = userDefaults.bool(forKey: sponsorBlockEnabledKey)
         if let sbData = userDefaults.data(forKey: sponsorBlockCategoryOptionsKey),

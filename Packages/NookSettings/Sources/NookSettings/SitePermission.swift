@@ -58,13 +58,15 @@ public struct SitePermissionRecord: Codable, Equatable, Sendable {
     public var autoplay: SiteAutoplay?
     /// Whether leaving a tab moves its playing video to the sidebar. Nil follows Settings.
     public var autoPictureInPicture: Bool?
+    /// Nil is `.automatic`. Older builds ignore this and drop it on save.
+    public var darkSite: DarkSiteChoice?
 
     public init(host: String, policies: [SitePermission: SitePermissionPolicy] = [:]) {
         self.host = host
         self.policies = policies
     }
 
-    public var isEmpty: Bool { policies.isEmpty && autoplay == nil && autoPictureInPicture == nil }
+    public var isEmpty: Bool { policies.isEmpty && autoplay == nil && autoPictureInPicture == nil && darkSite == nil }
 
     /// The canonical key for a host, so one site has one record.
     public static func key(for host: String) -> String {
@@ -81,6 +83,10 @@ extension Dictionary where Key == String, Value == SitePermissionRecord {
     /// The site's own choice, else `fallback`, the switch in Settings.
     public func autoPictureInPicture(for host: String?, fallback: Bool) -> Bool {
         host.flatMap { self[SitePermissionRecord.key(for: $0)]?.autoPictureInPicture } ?? fallback
+    }
+
+    public func darkSiteChoice(for host: String?) -> DarkSiteChoice {
+        host.flatMap { self[SitePermissionRecord.key(for: $0)]?.darkSite } ?? .automatic
     }
 
     /// Changes one site's record, and drops it once it holds nothing so the store does not grow forever.

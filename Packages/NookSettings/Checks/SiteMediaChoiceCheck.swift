@@ -8,6 +8,7 @@
 //  shipped source directly:
 //
 //    swiftc Packages/NookSettings/Sources/NookSettings/SitePermission.swift \
+//           Packages/NookSettings/Sources/NookSettings/DarkSites.swift \
 //           Packages/NookSettings/Checks/SiteMediaChoiceCheck.swift -o /tmp/site-media-check && /tmp/site-media-check
 //
 
