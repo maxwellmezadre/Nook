@@ -58,6 +58,11 @@ struct DarkSitesFetchPolicyCheck {
         precondition(DarkSitesFetchPolicy.utf8CSS(Data([0xEF, 0xBB, 0xBF]) + Data("a{}".utf8), textEncodingName: nil) == Data("a{}".utf8))
         precondition(DarkSitesFetchPolicy.utf8CSS(Data([0xFF, 0xFE, 0x61]), textEncodingName: nil) == nil)          // not UTF-8, undeclared
         precondition(DarkSitesFetchPolicy.utf8CSS(Data("a{}".utf8), textEncodingName: "no-such-charset") == nil)   // unknown name
+        // Short or odd bodies must not trap.
+        precondition(DarkSitesFetchPolicy.utf8CSS(Data("@charset \";a{}".utf8), textEncodingName: nil) == nil)       // the reviewer's trap input
+        precondition(DarkSitesFetchPolicy.utf8CSS(Data("@charset \"".utf8), textEncodingName: nil) == nil)          // no closing quote
+        precondition(DarkSitesFetchPolicy.utf8CSS(Data("@charset".utf8), textEncodingName: nil) != nil)
+        precondition(DarkSitesFetchPolicy.utf8CSS(Data(), textEncodingName: nil) == Data())
         print("DarkSitesFetchPolicyCheck: ok")
     }
 }

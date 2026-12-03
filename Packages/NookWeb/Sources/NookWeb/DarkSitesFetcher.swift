@@ -57,6 +57,7 @@ final class DarkSitesFetcher: @unchecked Sendable {
         return await withCheckedContinuation { continuation in
             let delegate = TaskDelegate(request: request, cache: cache, queue: queue, continuation: continuation)
             let task = session.dataTask(with: urlRequest)
+            delegate.task = task
             task.delegate = delegate
             task.resume()
         }
@@ -74,6 +75,8 @@ private final class TaskDelegate: NSObject, URLSessionDataDelegate {
     private var failed = false
     private var finished = false
     private var metrics: URLSessionTaskMetrics?
+    private var proposed: CachedURLResponse?
+    weak var task: URLSessionDataTask?
 
     init(request: DarkSitesFetchRequest, cache: URLCache?, queue: OperationQueue, continuation: CheckedContinuation<DarkSitesFetchReply?, Never>) {
         self.request = request
@@ -103,6 +106,24 @@ private final class TaskDelegate: NSObject, URLSessionDataDelegate {
         if self.data.count > cap {
             failed = true
             dataTask.cancel()
+        }
+    }
+
+    // Nothing reaches the shared cache until the reply has been verified (see `verified`).
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, willCacheResponse proposedResponse: CachedURLResponse,
+                    completionHandler: @escaping (CachedURLResponse?) -> Void) {
+        proposed = proposedResponse
+        completionHandler(nil)
+    }
+
+    // The page must not make Nook answer a login with the person's own credentials or Kerberos ticket.
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust {
+            completionHandler(.performDefaultHandling, nil)
+        } else {
+            failed = true
+            completionHandler(.cancelAuthenticationChallenge, nil)
         }
     }
 
@@ -141,25 +162,21 @@ private final class TaskDelegate: NSObject, URLSessionDataDelegate {
     /// The reply, if every connection it came over was to an address the page may reach.
     private func verified(_ metrics: URLSessionTaskMetrics) -> DarkSitesFetchReply? {
         guard let response, let mime = response.mimeType?.lowercased() else { return nil }
-        var ok = !metrics.transactionMetrics.isEmpty
+        // Every transaction must be a network load whose remote address was checked. A proxy
+        // connects for us and its DNS can disagree with ours, so a proxied reply is refused.
+        var checked = !metrics.transactionMetrics.isEmpty
         for transaction in metrics.transactionMetrics {
-            guard let url = transaction.request.url, DarkSitesFetchPolicy.allows(url, pageURL: request.pageURL) else { ok = false; break }
-            switch transaction.resourceFetchType {
-            case .localCache:
-                continue            // vetted when it was stored: a refused reply is removed from the cache below
-            default:
-                // Through a proxy the address is the proxy's, which the person set up; it resolves the host.
-                if transaction.isProxyConnection { continue }
-                if let address = transaction.remoteAddress, DarkSitesFetchPolicy.allowsRemoteAddress(address, pageURL: request.pageURL) {
-                    continue
-                }
-                ok = false
-            }
-            break
+            guard let url = transaction.request.url, DarkSitesFetchPolicy.allows(url, pageURL: request.pageURL),
+                  !transaction.isProxyConnection
+            else { return nil }
+            if transaction.resourceFetchType == .localCache { checked = false; continue }   // only ever stored once verified
+            guard let address = transaction.remoteAddress,
+                  DarkSitesFetchPolicy.allowsRemoteAddress(address, pageURL: request.pageURL)
+            else { return nil }
         }
-        guard ok else {
-            for transaction in metrics.transactionMetrics { cache?.removeCachedResponse(for: transaction.request) }
-            return nil
+        // A local page's fetch skips the address check by design, so it must not feed the shared cache.
+        if checked, !DarkSitesFetchPolicy.isLocalPage(request.pageURL), let proposed, let task {
+            cache?.storeCachedResponse(proposed, for: task)
         }
         if request.kind == .css {
             guard let utf8 = DarkSitesFetchPolicy.utf8CSS(data, textEncodingName: response.textEncodingName) else { return nil }

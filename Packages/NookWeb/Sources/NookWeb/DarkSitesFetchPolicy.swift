@@ -25,6 +25,9 @@ enum DarkSitesFetchPolicy {
         return LocalNetworkHost.contains(host)
     }
 
+    /// True when the page is on the local network, where its fetches are not address-checked.
+    static func isLocalPage(_ pageURL: URL) -> Bool { pageURL.host.map(isLocal) == true }
+
     private static func allowed(host: String, pageURL: URL) -> Bool {
         !isLocal(host) || pageURL.host.map(isLocal) == true
     }
@@ -65,9 +68,13 @@ enum DarkSitesFetchPolicy {
         let bom = Data([0xEF, 0xBB, 0xBF])
         let data = data.starts(with: bom) ? data.dropFirst(3) : data[...]
         var name = textEncodingName
-        if name == nil, let head = String(data: data.prefix(100), encoding: .isoLatin1),
-           head.hasPrefix("@charset \""), let end = head.range(of: "\";") {
-            name = String(head[head.index(head.startIndex, offsetBy: 10)..<end.lowerBound])
+        let lead = Array("@charset \"".utf8)
+        let head = Array(data.prefix(100))
+        // Bytes only, so a short or odd body cannot make an invalid range.
+        if name == nil, head.starts(with: lead) {
+            // A malformed @charset rule (no closing quote) is refused.
+            guard let end = head[lead.count...].firstIndex(of: UInt8(ascii: "\"")) else { return nil }
+            name = String(decoding: head[lead.count..<end], as: UTF8.self)
         }
         var encoding = String.Encoding.utf8
         if let name {
