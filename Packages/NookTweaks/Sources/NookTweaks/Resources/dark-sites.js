@@ -399,15 +399,26 @@
     return { r, g, b, a: a / 255, weight };
   }
 
+  // Holds every transition still while the sheets go off and back on. Otherwise a background
+  // that fades starts from Dark Reader's colour, and that start is what a read would return.
+  let still = null;
+
   // The page's own look, read in one synchronous task with Dark Reader's sheets off (Nook's
   // KEEP_CSS is one of them): nothing paints in between, so nothing flickers. The CSP copies are
   // what their style elements' sheet returns; the overrides of adopted sheets start with a
   // #__darkreader rule. html and body weigh twice a point of the viewport (tuned in Task 9).
   // shortcut: shadow trees are not looked into; sample inside them if a site needs it.
   function readPageVerdict() {
+    if (!still) {
+      still = new CSSStyleSheet();
+      still.replaceSync('*, *::before, *::after { transition: none !important; }');
+    }
     const sheets = [...document.querySelectorAll('style.darkreader')].map((s) => s.sheet)
       .concat(document.adoptedStyleSheets.filter((s) => s.cssRules[0]?.selectorText?.startsWith('#__darkreader')))
       .filter((s) => s && !s.disabled);
+    // Adopted, not a <style>: no DOM change and no CSP check. Through the setter, so on a
+    // strict-CSP page Nook's copies stay last and the page's own list keeps its order.
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, still];
     sheets.forEach((s) => { s.disabled = true; });
     try {
       const root = document.documentElement, declared = getComputedStyle(root).colorScheme;
@@ -417,13 +428,17 @@
       const samples = [root, document.body].filter(Boolean).map((el) => sampleOf(el, 2));
       for (const [x, y] of [[0.5, 0.5], [0.33, 0.33], [0.66, 0.33]]) {
         for (let el = document.elementFromPoint(x * innerWidth, y * innerHeight); el; el = el.parentElement) {
+          // Only a solid layer: a see-through scrim or backdrop shows the page under it.
           const s = sampleOf(el, 1);
-          if (s.a >= 0.5) { samples.push(s); break; }
+          if (s.a >= 0.95 && getComputedStyle(el).opacity === '1') { samples.push(s); break; }
         }
       }
       return pageVerdict(samples);
     } finally {
       sheets.forEach((s) => { s.disabled = false; });
+      // Dark Reader's colours come back while transitions are still held, so none starts.
+      getComputedStyle(document.documentElement).color;
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== still);
     }
   }
 

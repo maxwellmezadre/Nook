@@ -110,19 +110,21 @@ try {
   is('late page #search background', await late.$eval('#search', (e) => getComputedStyle(e).backgroundColor), 'rgb(255, 255, 255)');
 
   // Detector: each page loads in "detect" mode with no verdict, through a stand-in for Nook's
-  // bridge that records the verdicts posted and, on the next task, switches the page as Nook does.
-  // The scripts are inlined, not evaluated, because csp.html forbids eval.
+  // bridge that records the verdicts posted and, on the next task, switches the page as Nook does:
+  // only when the verdict changes how it looks. The scripts are inlined, not evaluated, because
+  // csp.html forbids eval.
   const stub = `const verdicts = globalThis.__verdicts = [];
     globalThis.webkit = { messageHandlers: { nookDarkSites: { postMessage(m) {
       if (m.type === 'config') return Promise.resolve({ mode: 'detect', verdict: null, fixesCSS: '' });
       if (m.type === 'verdict') {
         verdicts.push(m.value);
-        setTimeout(() => __nookDarkSites.setMode(m.value === 'dark' ? 'off' : 'on'));
+        const on = m.value === 'light';
+        if (on !== document.documentElement.hasAttribute('data-nook-dark')) setTimeout(() => __nookDarkSites.setMode(on ? 'on' : 'off'));
       }
       return Promise.resolve();
     } } } };`;
   const detected = {};
-  for (const file of ['dark.html', 'scheme.html', 'marca-viva.html', 'csp.html']) {
+  for (const file of ['dark.html', 'scheme.html', 'marca-viva.html', 'csp.html', 'transition.html', 'scrim.html', 'backdrop.html']) {
     const p = detected[file] = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
     p.on('pageerror', (e) => fails.push(`${file} page error: ${e.message}`));
     await p.route(/^https:\/\/nook\.example\//, (route) =>
@@ -140,6 +142,18 @@ try {
   is('marca-viva.html verdicts (read with the darkening off)', await verdictsFor('marca-viva.html'), '["light"]');
   is('marca-viva.html data-nook-dark (a light page stays darkened)', await hasDarkAttr('marca-viva.html'), true);
   is('csp.html verdicts (the adopted copies of the dark sheets are off too)', await verdictsFor('csp.html'), '["light"]');
+  // A read leaves the darkened page as it was: same colours (so the copies keep their order), and
+  // no transition started by the sheets going off and back on.
+  const reread = (file, sels) => detected[file].evaluate((sels) => {
+    const look = () => JSON.stringify(sels.map((s) => [getComputedStyle(document.querySelector(s)).backgroundColor, getComputedStyle(document.querySelector(s)).color]));
+    const before = look(), verdict = __nookDarkSites.readPageVerdict();
+    return JSON.stringify({ verdict, same: look() === before, running: document.getAnimations().length });
+  }, sels);
+  is('csp.html read again', await reread('csp.html', ['body', 'a', '.order', '.fixed']), '{"verdict":"light","same":true,"running":0}');
+  is('transition.html verdicts (a fading background is read at its end)', await verdictsFor('transition.html'), '["light"]');
+  is('transition.html read again', await reread('transition.html', ['body', 'h1']), '{"verdict":"light","same":true,"running":0}');
+  is('scrim.html verdicts (a see-through scrim is looked through)', await verdictsFor('scrim.html'), '["light"]');
+  is('backdrop.html verdicts (a backdrop with opacity is looked through)', await verdictsFor('backdrop.html'), '["light"]');
 } finally {
   await browser.close();
 }

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Light page under a modal backdrop</title>
+<style>
+  body { margin: 0; color: #000; font: 16px/1.5 -apple-system, sans-serif; }
+  #page { min-height: 100vh; padding: 2rem; box-sizing: border-box; background: #fff; }
+  .modal-backdrop { position: fixed; inset: 0; background: #000; opacity: .5; }
+  #dialog { position: fixed; top: 50%; left: 50%; width: 400px; padding: 24px; border-radius: 8px; background: #fff; transform: translate(-50%, -50%); }
+</style>
+</head>
+<body>
+<div id="page"><h1>A light page</h1><p>html and body have no background; this wrapper is white.</p></div>
+<div class="modal-backdrop"></div>
+<div id="dialog"><p>A dialog over a black backdrop made see-through with opacity.</p></div>
+</body>
+</html>
