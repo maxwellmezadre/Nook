@@ -1,0 +1,44 @@
+// Checks the dark-sites page helpers and that the vendored Dark Reader still carries Nook's patches.
+//   node scripts/check-dark-sites.mjs
+import { readFileSync } from 'fs';
+import assert from 'assert';
+import vm from 'vm';
+
+const root = new URL('..', import.meta.url).pathname;
+const res = root + 'Packages/NookTweaks/Sources/NookTweaks/Resources/';
+const ctx = vm.createContext({}); vm.runInContext(readFileSync(res + 'dark-sites.js', 'utf8'), ctx);
+const N = ctx.__nookDarkSites, S = N.SCOPE;
+assert(N.isVivid(255, 230, 0));                       // Mercado Livre yellow #FFE600
+assert(N.isVivid(255, 216, 20));                      // Amazon button #FFD814
+assert(!N.isVivid(255, 255, 255) && !N.isVivid(245, 245, 245) && !N.isVivid(0, 0, 0));
+assert(!N.isVivid(19, 25, 33));                       // Amazon navy #131921: dark, not vivid
+assert(!N.isVivid(255, 230, 0, 0.5));                 // see-through
+assert.equal(N.scopeSelector('a, b > c'), `a${S}, b > c${S}`);
+assert.equal(N.scopeSelector('p::before'), `p${S}::before`);
+assert.equal(N.scopeSelector('p:after'), `p${S}:after`);
+assert.equal(N.scopeSelector('p:first-line'), `p${S}:first-line`);
+assert.equal(N.scopeSelector('p:first-letter'), `p${S}:first-letter`);
+assert.equal(N.scopeSelector('p::first-line'), `p${S}::first-line`);
+assert.equal(N.scopeSelector(':is(a, b) span'), `:is(a, b) span${S}`);
+assert.equal(N.scopeSelector('[data-x="a,b"]'), `[data-x="a,b"]${S}`);
+assert.equal(N.scopeSelector('::placeholder'), `${S}::placeholder`);
+assert.equal(N.scopeSelector('html, :root, body'), `html, :root, body${S}`);
+assert.equal(N.scopeCSS('@media print { a { color: red } }'), `@media print { a${S} { color: red } }`);
+assert.equal(N.scopeCSS('@keyframes k { from { color: red } } @font-face { font-family: x }'),
+  '@keyframes k { from { color: red } } @font-face { font-family: x }');
+assert.equal(N.scopeCSS('a{x:y}b,c{x:y}'), `a${S}{x:y}b${S},c${S}{x:y}`);
+assert.equal(N.pageVerdict([{r:255,g:255,b:255,a:1,weight:1}]), 'light');
+assert.equal(N.pageVerdict([{r:24,g:26,b:27,a:1,weight:3},{r:255,g:255,b:255,a:1,weight:1}]), 'dark');
+assert.equal(N.pageVerdict([]), 'light');
+const dr = readFileSync(res + 'darkreader.js', 'utf8');
+assert(dr.includes('4.9.135') || readFileSync(res + 'DARKREADER-PATCHES.md', 'utf8').includes('4.9.135'));
+assert.equal((dr.match(/__nookDarkSites\?\.isVivid/g) || []).length, 2, 'P1 in both colour functions');
+assert(dr.includes('__nookDarkSites?.scopeSelector') && dr.includes('__nookDarkSites?.scopeCSS'), 'P2');
+assert(!dr.includes('createOrUpdateScript("darkreader--proxy")'), 'P3');
+const g = vm.createContext({});
+vm.runInContext('globalThis.window = globalThis; globalThis.self = globalThis; globalThis.document = { hidden: false, addEventListener() {} }; globalThis.location = { hostname: "", href: "" }; globalThis.crypto = { randomUUID() { return "x"; } };', g);
+vm.runInContext(dr, g);   // still parses and evaluates its top level
+const proxy = readFileSync(res + 'darkreader-proxy.js', 'utf8');
+assert(proxy.includes('data-nook-dark') && proxy.includes('__darkreader__inlineScriptsAllowed'));
+new vm.Script(proxy);
+console.log('check-dark-sites: ok');

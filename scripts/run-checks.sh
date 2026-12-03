@@ -172,7 +172,7 @@ extra "Packages/NookTabsCore swift test" 600 swift \
 extra "Nook/ThirdParty/AdblockRustFFI cargo test" 900 cargo \
   env CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/build/AdblockRustFFI-target}" \
   cargo test --release --locked --manifest-path Nook/ThirdParty/AdblockRustFFI/Cargo.toml
-for s in check-redirects check-scriptlet-globals check-extension-compat; do
+for s in check-redirects check-scriptlet-globals check-extension-compat check-dark-sites; do
   extra "scripts/$s.mjs" 120 node node "scripts/$s.mjs"
 done
 extra "scripts/tests/history-regression.sh" 300 xcrun /bin/bash scripts/tests/history-regression.sh
