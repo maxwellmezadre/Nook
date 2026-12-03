@@ -4,9 +4,14 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
 <title>Light page with a strict CSP</title>
+<link rel="stylesheet" href="csp.css">
+<link rel="stylesheet" href="csp-2.css">
 </head>
 <body>
 <h1>A light page with a strict CSP</h1>
 <p>No inline styles or scripts are allowed here.</p>
+<p class="order">The later stylesheet decides the colour of this line.</p>
+<p class="fixed">A site fix decides the colour of this line.</p>
+<p><a href="#">A link the page colours itself.</a></p>
 </body>
 </html>

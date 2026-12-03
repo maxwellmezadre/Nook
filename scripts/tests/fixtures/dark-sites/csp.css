@@ -1,0 +1,5 @@
+/* Each rule competes on equal specificity: with Dark Reader's defaults (a), with the later
+   stylesheet csp-2.css (.order) and with a site fix (.fixed). */
+a { color: #b00; }
+.order { color: #333; }
+.fixed { color: #333; }

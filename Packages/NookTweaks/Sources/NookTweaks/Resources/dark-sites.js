@@ -185,23 +185,31 @@
       return el;
     };
     const made = new Map();   // Dark Reader style element -> its constructed sheet
-    const ours = () => new Set(made.values());
+    const nook = new WeakSet();   // every sheet made here, removed ones included
     const blocked = (n) => n instanceof HTMLStyleElement && n.classList.contains('darkreader') &&
       n.isConnected && n.getRootNode() === document && !sheetOf.get.call(n);
+    const byPosition = (a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+    // Ordered as the styles they stand for sit in the page, so the cascade is the one Dark Reader
+    // builds: its base styles first, each sheet's override after that sheet's, the site fixes last.
+    function mine() {
+      for (const el of made.keys()) if (!el.isConnected) made.delete(el);
+      return [...made.keys()].sort(byPosition).map((el) => made.get(el));
+    }
+    // The page's own adopted sheets, then these; written only when the list changes.
+    function order() {
+      const list = adopted.get.call(document), next = [...list.filter((s) => !nook.has(s)), ...mine()];
+      if (next.length !== list.length || next.some((s, i) => s !== list[i])) adopted.set.call(document, next);
+    }
     function constructed(el) {
       let s = made.get(el);
       if (!s) {
         s = new CSSStyleSheet();
         s.replaceSync(text.get.call(el));
         made.set(el, s);
-        adopted.set.call(document, [...adopted.get.call(document), s]);
+        nook.add(s);
+        order();
       }
       return s;
-    }
-    function prune() {
-      const gone = new Set();
-      for (const [el, s] of made) if (!el.isConnected) { made.delete(el); gone.add(s); }
-      if (gone.size) adopted.set.call(document, adopted.get.call(document).filter((s) => !gone.has(s)));
     }
     Object.defineProperty(HTMLStyleElement.prototype, 'sheet', { ...sheetOf, get() {
       return blocked(this) ? constructed(this) : sheetOf.get.call(this);
@@ -211,11 +219,15 @@
       if (blocked(this)) constructed(this).replaceSync(text.get.call(this));
     } });
     Object.defineProperty(Document.prototype, 'adoptedStyleSheets', { ...adopted,
-      get() { const mine = ours(); return adopted.get.call(this).filter((s) => !mine.has(s)); },
-      set(v) { adopted.set.call(this, [...v, ...(this === document ? made.values() : [])]); } });
+      get() { return adopted.get.call(this).filter((s) => !nook.has(s)); },
+      set(v) {
+        const page = [...v].filter((s) => !nook.has(s));
+        adopted.set.call(this, this === document ? [...page, ...mine()] : page);
+      } });
+    // Adopts styles that are inserted but never read, and follows moves and removals.
     new MutationObserver((records) => {
       for (const r of records) r.addedNodes.forEach((n) => { if (blocked(n)) constructed(n); });
-      prune();
+      order();
     }).observe(document, { childList: true, subtree: true });
   }
 
