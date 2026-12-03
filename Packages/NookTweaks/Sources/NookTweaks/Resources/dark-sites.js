@@ -1,5 +1,7 @@
-// Dark sites: helpers shared by the page script and the patched Dark Reader (darkreader.js).
-// This part is pure (no DOM), so scripts/check-dark-sites.mjs runs it in a bare node vm.
+// Dark sites: helpers shared by the page script and the patched Dark Reader (darkreader.js),
+// then the runtime that turns Dark Reader on and off. The helpers are pure (no DOM), and the
+// runtime touches nothing until called or answered by Nook, so scripts/check-dark-sites.mjs
+// runs this file in a bare node vm.
 (function () {
   // Keeps an element out of Dark Reader's rules. Task 5 settles the final value.
   const SCOPE = ':where(:not([data-nook-brand], [data-nook-brand] *))';
@@ -149,5 +151,122 @@
     return weights > 0 && sum / weights <= 0.5 ? 'dark' : 'light';
   }
 
-  globalThis.__nookDarkSites = { isVivid, SCOPE, scopeSelector, scopeCSS, pageVerdict };
+  // Dark Reader's defaults: background #181a1b, text #e8e6e3.
+  const THEME = { mode: 1, brightness: 100, contrast: 100, sepia: 0, grayscale: 0 };
+  const fixes = { url: [], invert: [], css: '', ignoreInlineStyle: [], ignoreImageAnalysis: [], ignoreCSSUrl: [] };
+  // Present only in Nook's isolated world; a test page drives setMode without it.
+  const bridge = globalThis.webkit?.messageHandlers?.nookDarkSites;
+  let darkened = false, cspChecked = false;
+
+  // True when the page's CSP forbids <style> elements: WebKit applies it to this world too, and
+  // a blocked style element gets no sheet.
+  function inlineStylesBlocked() {
+    const probe = document.createElement('style');
+    document.documentElement.appendChild(probe);
+    const blocked = !probe.sheet;
+    probe.remove();
+    return blocked;
+  }
+
+  // Constructed sheets are not bound by CSP, so each Dark Reader style gets one, adopted by the
+  // document and kept in step with the element. The elements get a type WebKit does not parse, so
+  // they never reach the CSP check (no console error, no violation report to the site). Dark
+  // Reader darkens the page's own adopted sheets, so in this world document.adoptedStyleSheets
+  // leaves these out. Only this world sees the changed prototypes.
+  // shortcut: styles in shadow roots stay blocked, and a page that replaces its adoptedStyleSheets
+  // drops these; extend if a strict-CSP site needs either.
+  function adoptBlockedStyles() {
+    const own = (o, p) => Object.getOwnPropertyDescriptor(o, p);
+    const sheetOf = own(HTMLStyleElement.prototype, 'sheet'), text = own(Node.prototype, 'textContent');
+    const adopted = own(Document.prototype, 'adoptedStyleSheets'), create = Document.prototype.createElement;
+    Document.prototype.createElement = function (name, options) {
+      const el = create.call(this, name, options);
+      if (el instanceof HTMLStyleElement) el.type = 'text/x-nook-dark';
+      return el;
+    };
+    const made = new Map();   // Dark Reader style element -> its constructed sheet
+    const ours = () => new Set(made.values());
+    const blocked = (n) => n instanceof HTMLStyleElement && n.classList.contains('darkreader') &&
+      n.isConnected && n.getRootNode() === document && !sheetOf.get.call(n);
+    function constructed(el) {
+      let s = made.get(el);
+      if (!s) {
+        s = new CSSStyleSheet();
+        s.replaceSync(text.get.call(el));
+        made.set(el, s);
+        adopted.set.call(document, [...adopted.get.call(document), s]);
+      }
+      return s;
+    }
+    function prune() {
+      const gone = new Set();
+      for (const [el, s] of made) if (!el.isConnected) { made.delete(el); gone.add(s); }
+      if (gone.size) adopted.set.call(document, adopted.get.call(document).filter((s) => !gone.has(s)));
+    }
+    Object.defineProperty(HTMLStyleElement.prototype, 'sheet', { ...sheetOf, get() {
+      return blocked(this) ? constructed(this) : sheetOf.get.call(this);
+    } });
+    Object.defineProperty(Node.prototype, 'textContent', { ...text, set(v) {
+      text.set.call(this, v);
+      if (blocked(this)) constructed(this).replaceSync(text.get.call(this));
+    } });
+    Object.defineProperty(Document.prototype, 'adoptedStyleSheets', { ...adopted,
+      get() { const mine = ours(); return adopted.get.call(this).filter((s) => !mine.has(s)); },
+      set(v) { adopted.set.call(this, [...v, ...(this === document ? made.values() : [])]); } });
+    new MutationObserver((records) => {
+      for (const r of records) r.addedNodes.forEach((n) => { if (blocked(n)) constructed(n); });
+      prune();
+    }).observe(document, { childList: true, subtree: true });
+  }
+
+  // Resolves once the new colours are painted (at once in a hidden page, which paints nothing).
+  function setMode(mode) {
+    const root = document.documentElement;
+    if (mode === 'on' && !darkened) {
+      darkened = true;
+      if (!cspChecked) {
+        cspChecked = true;
+        if (inlineStylesBlocked()) adoptBlockedStyles();
+      }
+      root.setAttribute('data-nook-dark', '');
+      // The page-world proxy answers with __darkreader__inlineScriptsAllowed, which Dark Reader
+      // may have missed when the proxy was injected.
+      document.dispatchEvent(new CustomEvent('__nookDarkSites__proxyPing'));
+      DarkReader.enable(THEME, fixes);
+    } else if (mode === 'off' && darkened) {
+      darkened = false;
+      DarkReader.disable();
+      root.removeAttribute('data-nook-dark');
+    }
+    return new Promise((resolve) => {
+      if (document.hidden) resolve();
+      else requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+  }
+
+  // Dark Reader hands over only the URL, then reads a stylesheet with text() and an image with
+  // blob(), so the kind is known, and asked for, only when the body is read.
+  function fetchThroughNook(url) {
+    const load = (kind) => bridge.postMessage({ type: 'fetch', url: String(url), kind }).then((r) => {
+      if (!r || !r.ok) throw new Error('Nook could not load ' + url);
+      const body = kind === 'css' ? r.body
+        : new Blob([Uint8Array.from(atob(r.body), (c) => c.charCodeAt(0))], { type: r.mime });
+      return new Response(body, { headers: { 'Content-Type': r.mime } });
+    });
+    return Promise.resolve({
+      text: () => load('css').then((r) => r.text()),
+      blob: () => load('image').then((r) => r.blob()),
+    });
+  }
+
+  if (bridge) {
+    DarkReader.setFetchMethod(fetchThroughNook);
+    bridge.postMessage({ type: 'config' }).then((c) => {
+      fixes.css = c.fixesCSS || '';
+      // "detect" darkens until the page is measured, unless it is already known to be dark.
+      if (c.mode === 'on' || (c.mode === 'detect' && c.verdict !== 'dark')) setMode('on');
+    }, () => {});
+  }
+
+  globalThis.__nookDarkSites = { isVivid, SCOPE, scopeSelector, scopeCSS, pageVerdict, setMode };
 })();

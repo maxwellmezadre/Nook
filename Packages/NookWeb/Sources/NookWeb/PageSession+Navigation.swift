@@ -468,6 +468,7 @@ extension PageSession: WKNavigationDelegate {
                 FacebookTweaks.apply(for: url, in: webView, settings: settings)
                 RedditTweaks.apply(in: webView, settings: settings)
                 if let blocker = controller?.blocker { BoostTweaks.apply(for: url, in: webView, settings: settings, blocker: blocker) }
+                DarkSites.apply(for: url, in: webView, settings: settings, fetch: { _ in nil })
             }
         }
 
