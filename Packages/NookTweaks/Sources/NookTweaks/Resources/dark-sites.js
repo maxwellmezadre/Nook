@@ -16,6 +16,20 @@
     return s >= 0.45 && l >= 0.30 && l <= 0.85;
   }
 
+  // A picture area: big enough to carry text (short side), not the page's backdrop (share of the
+  // viewport), and painted by a background picture that fills its box. Bullets, icons and sprites
+  // fail one of these and are left to Dark Reader.
+  const PICTURE_MIN_SIDE = 64, PICTURE_MAX_SHARE = 0.5;
+
+  // True when a url() layer of these computed values is sized cover, contain or ≥ 100% both ways.
+  function fillsWithPicture(backgroundImage, backgroundSize) {
+    const sizes = splitTop(backgroundSize);
+    return splitTop(backgroundImage).some((layer, i) => {
+      const size = sizes[i % sizes.length].trim(), pct = /^([\d.]+)% ([\d.]+)%$/.exec(size);
+      return layer.includes('url(') && (size === 'cover' || size === 'contain' || (!!pct && +pct[1] >= 100 && +pct[2] >= 100));
+    });
+  }
+
   // Index after the string or comment that starts at i, or i when none does.
   function skipQuoted(t, i) {
     const c = t[i];
@@ -157,9 +171,11 @@
   const fixes = { url: [], invert: [], css: '', ignoreInlineStyle: [], ignoreImageAnalysis: [], ignoreCSSUrl: [] };
   // A kept area inherits the darkened text colour and the dark color-scheme from the page around
   // it, so its topmost element gets the page's own back. --nook-color comes from patch P4; with no
-  // page rule up the tree the page's colour was the default black. Zero specificity: any page rule
-  // on the element itself still wins.
-  const KEEP_CSS = ':where([data-nook-keep]:not([data-nook-keep] > *)) { color: var(--nook-color, #000); color-scheme: light; }\n';
+  // page rule up the tree the page's colour was the default black. An overlay inside a kept area
+  // would inherit that dark colour onto its darkened background, so it gets Dark Reader's text
+  // colour and the dark scheme instead. Zero specificity: any rule on the element itself still wins.
+  const KEEP_CSS = ':where([data-nook-keep]:not([data-nook-keep] > *)) { color: var(--nook-color, #000); color-scheme: light; }\n' +
+    ':where([data-nook-keep] [data-nook-overlay]) { color: #e8e6e3; color-scheme: dark; }\n';
   // Present only in Nook's isolated world; a test page drives setMode without it.
   const bridge = globalThis.webkit?.messageHandlers?.nookDarkSites;
   let darkened = false, cspChecked = false;
@@ -271,7 +287,8 @@
       const cs = getComputedStyle(el);
       const c = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(cs.backgroundColor);
       const vivid = !!c && isVivid(+c[1], +c[2], +c[3], c[4] === undefined ? 1 : +c[4]);
-      const picture = !vivid && el !== document.documentElement && el !== document.body && cs.backgroundImage.includes('url(');
+      const picture = !vivid && el !== document.documentElement && el !== document.body &&
+        fillsWithPicture(cs.backgroundImage, cs.backgroundSize);
       // Popovers and dialogs are positioned fixed or absolute by WebKit's own styles.
       const over = !!kept && (cs.position === 'absolute' || cs.position === 'fixed');
       if (over) candidates.add(el);
@@ -282,7 +299,10 @@
       // in a brand area is most often a menu that will open over the page.
       if (laidOut && (!r.width || !r.height)) return '';
       if (vivid) return BRAND;
-      if (picture) return r.width * r.height < 0.5 * innerWidth * innerHeight ? PICTURE : '';
+      if (picture) {
+        return !laidOut || (Math.min(r.width, r.height) >= PICTURE_MIN_SIDE &&
+          r.width * r.height < PICTURE_MAX_SHARE * innerWidth * innerHeight) ? PICTURE : '';
+      }
       if (!laidOut) return OVERLAY;
       const k = kept.getBoundingClientRect();
       return r.width && (r.left < k.left - 1 || r.top < k.top - 1 || r.right > k.right + 1 || r.bottom > k.bottom + 1)
@@ -331,7 +351,10 @@
     // class and style only: the marker's own data-nook-* writes never come back as work.
     const changes = new MutationObserver((records) => {
       for (const r of records) {
-        if (r.type === 'attributes') queue(checks, r.target);
+        // Dark Reader's loading fallback paints body's children dark, hiding brand colours, until
+        // every sheet is read (possibly after load): measure the page again when it changes.
+        if (r.target.classList?.contains('darkreader--fallback')) queue(trees, document.documentElement);
+        else if (r.type === 'attributes') queue(checks, r.target);
         else for (const n of r.addedNodes) if (n.nodeType === 1) queue(trees, n);
       }
     });
@@ -417,5 +440,5 @@
     }, () => {});
   }
 
-  globalThis.__nookDarkSites = { isVivid, SCOPE, scopeSelector, scopeCSS, pageVerdict, setMode, startMarker, stopMarker };
+  globalThis.__nookDarkSites = { isVivid, fillsWithPicture, SCOPE, scopeSelector, scopeCSS, pageVerdict, setMode, startMarker, stopMarker };
 })();

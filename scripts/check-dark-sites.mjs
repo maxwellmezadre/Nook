@@ -14,6 +14,13 @@ assert(N.isVivid(255, 216, 20));                      // Amazon button #FFD814
 assert(!N.isVivid(255, 255, 255) && !N.isVivid(245, 245, 245) && !N.isVivid(0, 0, 0));
 assert(!N.isVivid(19, 25, 33));                       // Amazon navy #131921: dark, not vivid
 assert(!N.isVivid(255, 230, 0, 0.5));                 // see-through
+assert(N.fillsWithPicture('url("data:image/png;base64,a,b")', 'cover'));
+assert(N.fillsWithPicture('linear-gradient(red, blue), url("x.jpg")', 'auto, contain'));
+assert(N.fillsWithPicture('url("x.jpg")', '100% 120%'));
+assert(!N.fillsWithPicture('url("bullet.svg")', 'auto'));               // a bullet or a sprite
+assert(!N.fillsWithPicture('url("x.jpg")', '100%') && !N.fillsWithPicture('url("x.jpg")', '300px 200px'));
+assert(!N.fillsWithPicture('url("x.jpg"), linear-gradient(red, blue)', 'auto, cover'));
+assert(!N.fillsWithPicture('none', 'cover'));
 assert.equal(N.scopeSelector('a, b > c'), `a${S}, b > c${S}`);
 assert.equal(N.scopeSelector('p::before'), `p${S}::before`);
 assert.equal(N.scopeSelector('p:after'), `p${S}:after`);

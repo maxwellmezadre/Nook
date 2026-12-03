@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Late brand</title>
+<link rel="stylesheet" href="https://cdn.nook.example/late-brand.css">
+<style>body { margin: 0; background: #fff; color: #111; font: 15px/1.4 -apple-system, sans-serif; }</style>
+</head>
+<body>
+<div id="header"><input id="search" value="Search the store"></div>
+<p>A light page whose header colour comes from a cross-origin stylesheet.</p>
+<!-- Served late by the render check, so the document is still loading while Dark Reader reads the sheet. -->
+<script src="https://nook.example/slow.js"></script>
+</body>
+</html>

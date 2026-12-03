@@ -7,13 +7,17 @@
   body { margin: 0; background: #fff; color: #111; font: 15px/1.4 -apple-system, sans-serif; }
   #header { position: relative; display: flex; gap: 16px; align-items: center; padding: 14px 24px; background: #ffe600; }
   #search { width: 360px; padding: 9px 12px; border: 0; border-radius: 4px; background: #fff; color: #333; font: inherit; }
-  #menu { position: absolute; top: 100%; left: 24px; width: 260px; padding: 8px 0; background: #fff; color: #000; border-radius: 0 0 6px 6px; box-shadow: 0 6px 16px rgba(0, 0, 0, .25); z-index: 1; }
+  #searchWrap { position: relative; }
+  #suggest { position: absolute; top: 100%; left: 0; width: 360px; padding: 6px 0; background: #fff; box-shadow: 0 6px 16px rgba(0, 0, 0, .25); z-index: 1; }
+  #suggestItem { padding: 6px 12px; }
+  #menu { position: absolute; top: 100%; right: 24px; width: 260px; padding: 8px 0; background: #fff; color: #000; border-radius: 0 0 6px 6px; box-shadow: 0 6px 16px rgba(0, 0, 0, .25); z-index: 1; }
   #item { padding: 8px 16px; }
   #promo { margin: 4px 16px; padding: 8px 12px; color: #fff; border-radius: 4px; }
   #cta { padding: 9px 16px; border: 0; border-radius: 4px; background: #00a650; color: #fff; font: inherit; }
   #main { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; padding: 170px 24px 24px; background: #fff; }
   #card { width: 260px; padding: 16px; border: 1px solid #ddd; border-radius: 8px; background: #fff; }
   #yellowBtn { padding: 9px 16px; border: 0; border-radius: 20px; color: #0f1111; font: inherit; }
+  #bullet { list-style: none; padding-left: 14px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6'%3E%3Ccircle cx='3' cy='3' r='3' fill='%23333'/%3E%3C/svg%3E") no-repeat 0 50%; }
   #tile { width: 300px; height: 200px; background: url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAwAAAAICAIAAABChommAAAA60lEQVR4nAXBiVLCMBAA0Pz/Zzmjg4MoyCnIseDWdttskk2zLWTG+J4psilhX/yxOCiMxdbFdqVzpY2FhtI8Sv1nclxm2eawz/6U/TU7zNxka3Pnc9tnGnOTjfZzjSuVncpBw1n9VV2lTGqtdkHbpDQaSTNJC+nXEnci3xIu4m/ifoVbsSydSJsMD1PWd06f3K85frEcOVzY/7CrmVu2jm00NE5omJJ+UFpSv6G4JzlRAPJIvibXEXuD92ccJzi8oc4xLbHfYjygnFCuGCr0DTpr4PEE9xcYX2GYgS4grSDtoD9APIPcIFTg6R94IghwklcW5gAAAABJRU5ErkJggg==) center / cover; }
   #tileTitle { margin: 0; padding: 16px; color: #0f1111; font-size: 18px; }
   #frame { width: 300px; height: 120px; border: 1px solid #ddd; }
@@ -24,7 +28,10 @@
 <body>
 <div id="header">
   <strong id="brandName">Brand</strong>
-  <input id="search" value="Search the store">
+  <div id="searchWrap">
+    <input id="search" value="Search the store">
+    <div id="suggest"><div id="suggestItem">Search suggestion</div></div>
+  </div>
   <button id="cta">Sign in</button>
   <div id="menu">
     <div id="item">Categories</div>
@@ -32,6 +39,7 @@
   </div>
 </div>
 <div id="main">
+  <ul><li id="bullet">A list item with a small picture bullet</li></ul>
   <div id="card">A white card on the page. <button id="yellowBtn" style="background-color: #ffd814">Add to cart</button></div>
   <div id="tile"><h2 id="tileTitle">Text on a picture</h2></div>
   <iframe id="frame" srcdoc="<!doctype html><style>body { background: #fff; color: #000; font: 15px -apple-system, sans-serif; }</style><p>A white frame.</p>"></iframe>

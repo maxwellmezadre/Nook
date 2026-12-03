@@ -63,11 +63,14 @@ try {
   is('#search text', await fg('#search'), 'rgb(51, 51, 51)');
   below('#menu background (a menu over the page turns dark)', await bg('#menu'), 0.1);
   above('#item text', await fg('#item'), 0.6);
+  below('#suggest background (an overlay with no colour of its own)', await bg('#suggest'), 0.1);
+  above('#suggestItem text', await fg('#suggestItem'), 0.6);
   is('#promo background (vivid inside the menu: kept)', await bg('#promo'), 'rgb(52, 131, 250)');
   is('#promo text', await fg('#promo'), 'rgb(255, 255, 255)');
   below('body background', await bg('body'), 0.05);
   below('#card background', await bg('#card'), 0.1);
   is('#yellowBtn background', await bg('#yellowBtn'), 'rgb(255, 216, 20)');
+  above('#bullet text (a small picture bullet is not a picture area)', await fg('#bullet'), 0.6);
   is('#tileTitle text (text on a picture keeps its colour)', await fg('#tileTitle'), 'rgb(15, 17, 17)');
   below('#late background (added after load)', await bg('#late'), 0.1);
   is('#lateVivid background', await bg('#lateVivid'), 'rgb(255, 122, 0)');
@@ -79,6 +82,32 @@ try {
   if (left.length) fails.push(`after off: ${left.join(', ')} still on the page`);
   is('#header background after off', await bg('#header'), 'rgb(255, 230, 0)');
   is('#card background after off', await bg('#card'), 'rgb(255, 255, 255)');
+
+  // Document start, as in Nook: Dark Reader's loading fallback paints every body child dark until
+  // it has read the cross-origin sheet (slowly, through the fetch method), which ends after load.
+  const late = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
+  late.on('pageerror', (e) => fails.push(`late page error: ${e.message}`));
+  await late.route(/^https:\/\/(cdn\.)?nook\.example\//, async (route) => {
+    const file = new URL(route.request().url()).pathname.slice(1);
+    if (file === 'slow.js') return setTimeout(() => route.fulfill({ body: '', contentType: 'text/javascript' }), 800);
+    route.fulfill({ path: root + 'scripts/tests/fixtures/dark-sites/' + file, headers: { 'Access-Control-Allow-Origin': '*' } });
+  });
+  // Playwright's init scripts run before <html> exists; Nook's document-start scripts run once it does.
+  await late.addInitScript({ content: `const sources = ${JSON.stringify(scripts)};
+    function start() {
+      sources.forEach((s) => (0, eval)(s));
+      DarkReader.setFetchMethod((url) => new Promise((r) => setTimeout(r, 1500)).then(() => fetch(url)));
+      addEventListener('load', () => { window.fallbackAtLoad = !!document.querySelector('.darkreader--fallback')?.textContent; });
+      __nookDarkSites.setMode('on');
+    }
+    if (document.documentElement) start();
+    else new MutationObserver((_, o) => { if (document.documentElement) { o.disconnect(); start(); } }).observe(document, { childList: true });` });
+  await late.goto('https://nook.example/late-brand.html');
+  await late.waitForFunction(() => document.querySelector('.darkreader--fallback')?.textContent === '', null, { timeout: 10000 });
+  await late.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  if (!(await late.evaluate(() => window.fallbackAtLoad))) fails.push('late page: the fallback was gone by load, so this case tests nothing');
+  if (!(await late.$eval('#header', (e) => e.hasAttribute('data-nook-brand')))) fails.push('late page: #header not marked once the fallback emptied');
+  is('late page #search background', await late.$eval('#search', (e) => getComputedStyle(e).backgroundColor), 'rgb(255, 255, 255)');
 } finally {
   await browser.close();
 }
