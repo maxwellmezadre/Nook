@@ -8628,7 +8628,7 @@
         const enableCustomElementRegistryProxy = !(
             fixes && fixes.disableCustomElementRegistryProxy
         );
-        document.dispatchEvent(new CustomEvent("__darkreader__cleanUp"));
+        // Nook patch P3: the proxy lives as long as the document, no cleanUp.
         // Nook patch P3: Nook injects the page-world proxy itself.
         staticStyleInjector.inject(
             "override",
@@ -9196,7 +9196,7 @@
         prevFixes = fixes;
     }
     function removeProxy() {
-        document.dispatchEvent(new CustomEvent("__darkreader__cleanUp"));
+        // Nook patch P3: the proxy lives as long as the document, no cleanUp.
         removeNode(document.head.querySelector(".darkreader--proxy"));
     }
     const cleaners = [];

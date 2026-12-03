@@ -27,6 +27,11 @@ assert.equal(N.scopeCSS('@media print { a { color: red } }'), `@media print { a$
 assert.equal(N.scopeCSS('@keyframes k { from { color: red } } @font-face { font-family: x }'),
   '@keyframes k { from { color: red } } @font-face { font-family: x }');
 assert.equal(N.scopeCSS('a{x:y}b,c{x:y}'), `a${S}{x:y}b${S},c${S}{x:y}`);
+assert.equal(N.scopeCSS('@layer darkreader { html { x:y } a { x:y } ::selection { x:y } }'),
+  `@layer darkreader { html { x:y } a${S} { x:y } ${S}::selection { x:y } }`);
+assert.equal(N.scopeCSS('@layer a, b;'), '@layer a, b;');
+for (const h of [':host', ':host(.x)', ':host-context(.dark)', ':host::before', ':host > :host(.y)']) assert.equal(N.scopeSelector(h), h);
+assert.equal(N.scopeSelector(':host-context(.dark) a'), `:host-context(.dark) a${S}`);
 assert.equal(N.pageVerdict([{r:255,g:255,b:255,a:1,weight:1}]), 'light');
 assert.equal(N.pageVerdict([{r:24,g:26,b:27,a:1,weight:3},{r:255,g:255,b:255,a:1,weight:1}]), 'dark');
 assert.equal(N.pageVerdict([]), 'light');
@@ -35,10 +40,12 @@ assert(dr.includes('4.9.135') || readFileSync(res + 'DARKREADER-PATCHES.md', 'ut
 assert.equal((dr.match(/__nookDarkSites\?\.isVivid/g) || []).length, 2, 'P1 in both colour functions');
 assert(dr.includes('__nookDarkSites?.scopeSelector') && dr.includes('__nookDarkSites?.scopeCSS'), 'P2');
 assert(!dr.includes('createOrUpdateScript("darkreader--proxy")'), 'P3');
+assert(!/dispatchEvent\(\s*new CustomEvent\("__darkreader__cleanUp"/.test(dr), 'P3 cleanUp');
 const g = vm.createContext({});
 vm.runInContext('globalThis.window = globalThis; globalThis.self = globalThis; globalThis.document = { hidden: false, addEventListener() {} }; globalThis.location = { hostname: "", href: "" }; globalThis.crypto = { randomUUID() { return "x"; } };', g);
 vm.runInContext(dr, g);   // still parses and evaluates its top level
 const proxy = readFileSync(res + 'darkreader-proxy.js', 'utf8');
 assert(proxy.includes('data-nook-dark') && proxy.includes('__darkreader__inlineScriptsAllowed'));
+assert(proxy.includes('__nookDarkSites__proxyPing'));
 new vm.Script(proxy);
 console.log('check-dark-sites: ok');

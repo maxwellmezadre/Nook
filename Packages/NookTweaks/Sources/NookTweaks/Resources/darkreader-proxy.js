@@ -444,4 +444,8 @@
         });
     }
     injectProxy(true, true);
+    // Answers Nook's ping (darkreader.js may have loaded after the at-injection event).
+    document.addEventListener("__nookDarkSites__proxyPing", () =>
+        nookDispatch(new CustomEvent("__darkreader__inlineScriptsAllowed"))
+    );
 })();

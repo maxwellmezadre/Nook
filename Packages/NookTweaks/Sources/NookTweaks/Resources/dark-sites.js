@@ -67,9 +67,25 @@
   // html or :root alone (with classes, attributes, pseudo-classes), never with a combinator.
   const ROOT = /^(?:html|:root)(?![\w-])(?:[.#:\[][^\s>+~]*)*$/i;
 
+  // WebKit never matches :host combined with :where(), so a rightmost :host compound stays as it is.
+  function rightmostIsHost(text) {
+    let depth = 0, start = 0;
+    for (let i = 0; i < text.length;) {
+      const j = skipQuoted(text, i);
+      if (j !== i) { i = j; continue; }
+      const c = text[i];
+      if (c === '\\') i++;
+      else if (c === '(' || c === '[') depth++;
+      else if (c === ')' || c === ']') depth--;
+      else if (depth === 0 && (c === ' ' || c === '>' || c === '+' || c === '~' || c === '\t' || c === '\n')) start = i + 1;
+      i++;
+    }
+    return /^:host(?![\w-])|^:host-context\(/i.test(text.slice(start));
+  }
+
   function scopeOne(piece) {
     const text = piece.trim();
-    if (!text || ROOT.test(text)) return piece;
+    if (!text || ROOT.test(text) || rightmostIsHost(text)) return piece;
     const lead = piece.length - piece.trimStart().length;
     const end = lead + text.length;
     const pe = pseudoElementAt(text);
@@ -95,7 +111,7 @@
     return t.length;
   }
 
-  // Scopes the style rules of a simple stylesheet; @media and @supports are entered, other at-rules kept.
+  // Scopes the style rules of a simple stylesheet; @media, @supports and @layer are entered, other at-rules kept.
   function scopeCSS(css) {
     let out = '', start = 0, parenDepth = 0;
     for (let i = 0; i < css.length;) {
@@ -110,7 +126,7 @@
         const prelude = css.slice(start, i), close = blockEnd(css, i);
         const body = css.slice(i + 1, close);
         const at = prelude.trim();
-        if (/^@(media|supports)(?![\w-])/i.test(at)) out += prelude + '{' + scopeCSS(body) + css.slice(close, close + 1);
+        if (/^@(media|supports|layer)(?![\w-])/i.test(at)) out += prelude + '{' + scopeCSS(body) + css.slice(close, close + 1);
         else if (at[0] === '@') out += prelude + '{' + body + css.slice(close, close + 1);
         else out += scopeSelector(prelude) + '{' + body + css.slice(close, close + 1);
         i = start = close + 1;

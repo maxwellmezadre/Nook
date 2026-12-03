@@ -16,8 +16,18 @@ They call `globalThis.__nookDarkSites` (defined by `dark-sites.js`) and do nothi
   `createOrUpdateScript("darkreader--proxy")` ... `proxyScript.remove()` block) is removed. Nook
   injects `darkreader-proxy.js` itself.
 
+  Both `document.dispatchEvent(new CustomEvent("__darkreader__cleanUp"))` calls (in
+  `createStaticStyleOverrides` and `removeProxy`) are removed too: Nook's proxy is a document-start user
+  script that lives as long as the document, and is inert while `data-nook-dark` is absent.
+- P2 also: `@layer` blocks are entered by `scopeCSS` (the user-agent sheet is wrapped in `@layer darkreader`),
+  and selectors whose rightmost compound is `:host`/`:host(...)`/`:host-context(...)` stay unscoped.
+
 `darkreader-proxy.js` is `injectProxy` copied from this version, with every `document.dispatchEvent(`
 routed through a guard that fires only while `document.documentElement` has `data-nook-dark`.
 It is called as `injectProxy(true, true)`.
 
 Fetching needs no patch: Nook uses the public `DarkReader.setFetchMethod`.
+
+The proxy also answers a `__nookDarkSites__proxyPing` event on `document` by dispatching
+`__darkreader__inlineScriptsAllowed` (through the same gate). Nook sets `data-nook-dark`, fires the ping,
+then calls `DarkReader.enable`, because the at-injection event can fire before darkreader.js listens.
