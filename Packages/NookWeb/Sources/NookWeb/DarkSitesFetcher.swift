@@ -164,7 +164,8 @@ private final class TaskDelegate: NSObject, URLSessionDataDelegate {
         guard let response, let mime = response.mimeType?.lowercased() else { return nil }
         // Every transaction must be a network load whose remote address was checked. A proxy
         // connects for us and its DNS can disagree with ours, so a proxied reply is refused.
-        var checked = !metrics.transactionMetrics.isEmpty
+        guard !metrics.transactionMetrics.isEmpty else { return nil }
+        var checked = true
         for transaction in metrics.transactionMetrics {
             guard let url = transaction.request.url, DarkSitesFetchPolicy.allows(url, pageURL: request.pageURL),
                   !transaction.isProxyConnection
