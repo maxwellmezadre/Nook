@@ -39,6 +39,11 @@ const is = (what, got, want) => { if (got !== want) fails.push(`${what}: ${got},
 const below = (what, got, max) => { if (!(lum(got) < max)) fails.push(`${what}: ${got} (luminance ${lum(got).toFixed(3)}), expected below ${max}`); };
 const above = (what, got, min) => { if (!(lum(got) > min)) fails.push(`${what}: ${got} (luminance ${lum(got).toFixed(3)}), expected above ${min}`); };
 
+// Playwright's init scripts run before <html> exists; Nook's document-start scripts run once it does.
+const atDocumentStart = (code) => `function start() {\n${code}\n}
+  if (document.documentElement) start();
+  else new MutationObserver((_, o) => { if (document.documentElement) { o.disconnect(); start(); } }).observe(document, { childList: true });`;
+
 const browser = await webkit.launch({ executablePath: exe });
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
@@ -92,22 +97,49 @@ try {
     if (file === 'slow.js') return setTimeout(() => route.fulfill({ body: '', contentType: 'text/javascript' }), 800);
     route.fulfill({ path: root + 'scripts/tests/fixtures/dark-sites/' + file, headers: { 'Access-Control-Allow-Origin': '*' } });
   });
-  // Playwright's init scripts run before <html> exists; Nook's document-start scripts run once it does.
-  await late.addInitScript({ content: `const sources = ${JSON.stringify(scripts)};
-    function start() {
+  await late.addInitScript({ content: `const sources = ${JSON.stringify(scripts)};\n` + atDocumentStart(`
       sources.forEach((s) => (0, eval)(s));
       DarkReader.setFetchMethod((url) => new Promise((r) => setTimeout(r, 1500)).then(() => fetch(url)));
       addEventListener('load', () => { window.fallbackAtLoad = !!document.querySelector('.darkreader--fallback')?.textContent; });
-      __nookDarkSites.setMode('on');
-    }
-    if (document.documentElement) start();
-    else new MutationObserver((_, o) => { if (document.documentElement) { o.disconnect(); start(); } }).observe(document, { childList: true });` });
+      __nookDarkSites.setMode('on');`) });
   await late.goto('https://nook.example/late-brand.html');
   await late.waitForFunction(() => document.querySelector('.darkreader--fallback')?.textContent === '', null, { timeout: 10000 });
   await late.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   if (!(await late.evaluate(() => window.fallbackAtLoad))) fails.push('late page: the fallback was gone by load, so this case tests nothing');
   if (!(await late.$eval('#header', (e) => e.hasAttribute('data-nook-brand')))) fails.push('late page: #header not marked once the fallback emptied');
   is('late page #search background', await late.$eval('#search', (e) => getComputedStyle(e).backgroundColor), 'rgb(255, 255, 255)');
+
+  // Detector: each page loads in "detect" mode with no verdict, through a stand-in for Nook's
+  // bridge that records the verdicts posted and, on the next task, switches the page as Nook does.
+  // The scripts are inlined, not evaluated, because csp.html forbids eval.
+  const stub = `const verdicts = globalThis.__verdicts = [];
+    globalThis.webkit = { messageHandlers: { nookDarkSites: { postMessage(m) {
+      if (m.type === 'config') return Promise.resolve({ mode: 'detect', verdict: null, fixesCSS: '' });
+      if (m.type === 'verdict') {
+        verdicts.push(m.value);
+        setTimeout(() => __nookDarkSites.setMode(m.value === 'dark' ? 'off' : 'on'));
+      }
+      return Promise.resolve();
+    } } } };`;
+  const detected = {};
+  for (const file of ['dark.html', 'scheme.html', 'marca-viva.html', 'csp.html']) {
+    const p = detected[file] = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
+    p.on('pageerror', (e) => fails.push(`${file} page error: ${e.message}`));
+    await p.route(/^https:\/\/nook\.example\//, (route) =>
+      route.fulfill({ path: root + 'scripts/tests/fixtures/dark-sites/' + new URL(route.request().url()).pathname.slice(1) }));
+    await p.addInitScript({ content: atDocumentStart(stub + scripts.join('\n;\n')) });
+    await p.goto('https://nook.example/' + file);
+    await p.waitForTimeout(1500);   // the last check runs a second after load
+  }
+  const verdictsFor = (file) => detected[file].evaluate(() => JSON.stringify(globalThis.__verdicts));
+  const hasDarkAttr = (file) => detected[file].evaluate(() => document.documentElement.hasAttribute('data-nook-dark'));
+  is('dark.html verdicts', await verdictsFor('dark.html'), '["dark"]');
+  below('dark.html body background (left as is)', await detected['dark.html'].$eval('body', (e) => getComputedStyle(e).backgroundColor), 0.1);
+  is('dark.html data-nook-dark', await hasDarkAttr('dark.html'), false);
+  is('scheme.html verdicts (declares only the dark colour scheme)', await verdictsFor('scheme.html'), '["dark"]');
+  is('marca-viva.html verdicts (read with the darkening off)', await verdictsFor('marca-viva.html'), '["light"]');
+  is('marca-viva.html data-nook-dark (a light page stays darkened)', await hasDarkAttr('marca-viva.html'), true);
+  is('csp.html verdicts (the adopted copies of the dark sheets are off too)', await verdictsFor('csp.html'), '["light"]');
 } finally {
   await browser.close();
 }

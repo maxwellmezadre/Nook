@@ -207,6 +207,14 @@ public enum DarkSites {
                       let value = (body["value"] as? String).flatMap(DarkSiteVerdict.init(rawValue:))
                 else { return (nil, nil) }
                 if webView.configuration.websiteDataStore.isPersistent { settings?.recordDarkSiteVerdict(value, for: host) }
+                // Switch only a page still left to the detector, still on the host that measured
+                // itself, and only when the verdict changes how it looks.
+                guard let settings, let url = webView.url,
+                      case .detect = await DarkSites.mode(for: url, in: webView, settings: settings),
+                      webView.url?.host == host,
+                      DarkSites.isDarkened(webView) != DarkSites.darkens(.detect(value))
+                else { return (nil, nil) }
+                await DarkSites.transition(webView, to: .detect(value))
                 return (nil, nil)
 
             default:

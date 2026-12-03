@@ -388,8 +388,72 @@
     for (const el of document.querySelectorAll(marks.map((a) => `[${a}]`).join(','))) marks.forEach((a) => el.removeAttribute(a));
   }
 
+  // One computed colour, in any colour space, as sRGB bytes: painted on one canvas pixel.
+  let pixel = null;
+  function sampleOf(el, weight) {
+    pixel ||= new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+    pixel.clearRect(0, 0, 1, 1);
+    pixel.fillStyle = getComputedStyle(el).backgroundColor;
+    pixel.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = pixel.getImageData(0, 0, 1, 1).data;
+    return { r, g, b, a: a / 255, weight };
+  }
+
+  // The page's own look, read in one synchronous task with Dark Reader's sheets off (Nook's
+  // KEEP_CSS is one of them): nothing paints in between, so nothing flickers. The CSP copies are
+  // what their style elements' sheet returns; the overrides of adopted sheets start with a
+  // #__darkreader rule. html and body weigh twice a point of the viewport (tuned in Task 9).
+  // shortcut: shadow trees are not looked into; sample inside them if a site needs it.
+  function readPageVerdict() {
+    const sheets = [...document.querySelectorAll('style.darkreader')].map((s) => s.sheet)
+      .concat(document.adoptedStyleSheets.filter((s) => s.cssRules[0]?.selectorText?.startsWith('#__darkreader')))
+      .filter((s) => s && !s.disabled);
+    sheets.forEach((s) => { s.disabled = true; });
+    try {
+      const root = document.documentElement, declared = getComputedStyle(root).colorScheme;
+      const scheme = (declared && declared !== 'normal' ? declared
+        : document.querySelector('meta[name="color-scheme"]')?.content || '').split(/\s+/);
+      if (scheme.includes('dark') && !scheme.includes('light')) return 'dark';
+      const samples = [root, document.body].filter(Boolean).map((el) => sampleOf(el, 2));
+      for (const [x, y] of [[0.5, 0.5], [0.33, 0.33], [0.66, 0.33]]) {
+        for (let el = document.elementFromPoint(x * innerWidth, y * innerHeight); el; el = el.parentElement) {
+          const s = sampleOf(el, 1);
+          if (s.a >= 0.5) { samples.push(s); break; }
+        }
+      }
+      return pageVerdict(samples);
+    } finally {
+      sheets.forEach((s) => { s.disabled = false; });
+    }
+  }
+
+  // Set while a page in "detect" mode still checks itself. Any switch from Nook ends it: Nook
+  // switches a page only when a verdict changes its mode or the user changes the site's mode.
+  let detecting = false;
+
+  // Checks the main frame at DOMContentLoaded, load and a second later (late single-page apps)
+  // on a first visit, or once at load when the verdict is known, and posts each new verdict.
+  function detect(cached) {
+    let last = cached;
+    detecting = true;
+    const check = () => {
+      if (!detecting) return;
+      const value = readPageVerdict();
+      if (value === last) return;
+      last = value;
+      bridge.postMessage({ type: 'verdict', value });
+    };
+    const loaded = () => { check(); if (!cached) setTimeout(check, 1000); };
+    if (document.readyState === 'complete') return loaded();
+    addEventListener('load', loaded, { once: true });
+    if (cached) return;
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', check, { once: true });
+    else check();
+  }
+
   // Resolves once the new colours are painted (at once in a hidden page, which paints nothing).
   function setMode(mode) {
+    detecting = false;
     const root = document.documentElement;
     if (mode === 'on' && !darkened) {
       darkened = true;
@@ -437,8 +501,11 @@
       fixes.css = c.fixesCSS || '';
       // "detect" darkens until the page is measured, unless it is already known to be dark.
       if (c.mode === 'on' || (c.mode === 'detect' && c.verdict !== 'dark')) setMode('on');
+      // Only the main frame speaks for the site.
+      if (c.mode === 'detect' && window === window.top) detect(c.verdict || null);
     }, () => {});
   }
 
-  globalThis.__nookDarkSites = { isVivid, fillsWithPicture, SCOPE, scopeSelector, scopeCSS, pageVerdict, setMode, startMarker, stopMarker };
+  globalThis.__nookDarkSites = { isVivid, fillsWithPicture, SCOPE, scopeSelector, scopeCSS, pageVerdict, readPageVerdict,
+    setMode, startMarker, stopMarker };
 })();
