@@ -105,6 +105,7 @@ enum ShortcutAction: String, CaseIterable, Hashable, Codable {
     case organizeTabs = "organize_tabs"                        // Cmd+Shift+Option+O
     case togglePinTab = "toggle_pin_tab"                       // Cmd+D
     case stopLoading = "stop_loading"                          // Cmd+.
+    case toggleDarkSites = "toggle_dark_sites"                 // Cmd+Opt+Shift+D
 
     var displayName: String {
         switch self {
@@ -167,6 +168,7 @@ enum ShortcutAction: String, CaseIterable, Hashable, Codable {
         case .organizeTabs: return "Organize Tabs"
         case .togglePinTab: return "Pin/Unpin Tab"
         case .stopLoading: return "Stop Loading"
+        case .toggleDarkSites: return "Darken Light Sites"
         }
     }
 
@@ -208,6 +210,8 @@ enum ShortcutAction: String, CaseIterable, Hashable, Codable {
         case .customizeSpaceGradient:
             return .spaces
         case .organizeTabs:
+            return .tools
+        case .toggleDarkSites:
             return .tools
         }
     }
@@ -417,7 +421,8 @@ extension KeyboardShortcut {
             KeyboardShortcut(action: .customizeSpaceGradient, keyCombination: KeyCombination(key: "g", modifiers: [.command, .shift])),
             KeyboardShortcut(action: .organizeTabs, keyCombination: KeyCombination(key: "o", modifiers: [.command, .shift, .option])),
             KeyboardShortcut(action: .togglePinTab, keyCombination: KeyCombination(key: "d", modifiers: [.command])),
-            KeyboardShortcut(action: .stopLoading, keyCombination: KeyCombination(key: ".", modifiers: [.command]))
+            KeyboardShortcut(action: .stopLoading, keyCombination: KeyCombination(key: ".", modifiers: [.command])),
+            KeyboardShortcut(action: .toggleDarkSites, keyCombination: KeyCombination(key: "d", modifiers: [.command, .option, .shift]))
         ]
     }
 }

@@ -12,6 +12,7 @@ import WebKit
 import NookBlocker
 import NookDesign
 import NookSettings
+import NookTweaks
 import NookWeb
 import NookUI
 
@@ -57,7 +58,7 @@ struct ExtensionLibraryView: View {
 
     // MARK: - Actions
 
-    /// Arc's top row: share, Boost, capture, sound.
+    /// Arc's top row: share, Boost, dark sites, capture, sound.
     private var actionTiles: some View {
         HStack(spacing: NookDesign.Spacing.sm) {
             Menu {
@@ -88,6 +89,12 @@ struct ExtensionLibraryView: View {
             .buttonStyle(ActionTileStyle())
             .help("Boost")
             .disabled(boostHost == nil)
+
+            DarkSitesButton(
+                host: boostHost,
+                webView: currentTab.flatMap { browserManager.webView(for: $0.itemID, in: windowState.id) },
+                settings: settings
+            )
 
             Button {
                 onDismiss()
@@ -332,6 +339,42 @@ private struct ActionTileLabel: View {
             .contentTransition(.symbolEffect(.replace))
             .frame(maxWidth: .infinity)
             .frame(height: NookDesign.Size.essentialsTile)
+    }
+}
+
+// MARK: - Dark Sites Button
+
+/// The site's dark mode choice; the moon is filled while the page is darkened.
+private struct DarkSitesButton: View {
+    let host: String?
+    let webView: WKWebView?
+    let settings: NookSettingsService
+
+    @State private var darkened = false
+
+    var body: some View {
+        Menu {
+            Picker("Dark Mode for This Site", selection: Binding(
+                get: { settings.darkSiteChoice(for: host) },
+                set: { choice in if let host { settings.setDarkSiteChoice(choice, for: host) } }
+            )) {
+                ForEach(DarkSiteChoice.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            ActionTileLabel(systemImage: darkened ? "moon.fill" : "moon")
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(ActionTileStyle())
+        .help("Dark Mode for This Site")
+        .disabled(host == nil)
+        .onChange(of: webView, initial: true) { darkened = webView.map(DarkSites.isDarkened) ?? false }
+        .onReceive(NotificationCenter.default.publisher(for: DarkSites.didChangeNotification)) { note in
+            guard let webView, note.object as? WKWebView === webView else { return }
+            darkened = DarkSites.isDarkened(webView)
+        }
     }
 }
 

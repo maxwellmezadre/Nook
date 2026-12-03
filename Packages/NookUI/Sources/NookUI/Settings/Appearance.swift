@@ -18,12 +18,17 @@ public struct SettingsAppearanceTab: View {
     public var body: some View {
         @Bindable var settings = nookSettings
         Form {
-            Section("Theme") {
+            Section {
                 Picker("Appearance", selection: $settings.appearanceMode) {
                     ForEach(AppearanceMode.allCases) { mode in
                         Text(mode.displayName).tag(mode)
                     }
                 }
+                Toggle("Darken light sites", isOn: $settings.darkenLightSites)
+            } header: {
+                Text("Theme")
+            } footer: {
+                Text("Sites with their own dark theme are left as they are.")
             }
 
             // Every row here is about the Mac window: a sidebar side, the

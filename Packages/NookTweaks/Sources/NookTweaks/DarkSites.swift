@@ -47,7 +47,14 @@ public enum DarkSites {
     private static let handlerName = "nookDarkSites"
 
     private static let installed = NSHashTable<WKUserContentController>.weakObjects()
-    private static let pages = NSMapTable<WKWebView, Page>.weakToStrongObjects()
+    /// Every web view with a page, for live changes. Each one's `Page` lives on the view itself,
+    /// so it goes with the view.
+    private static let webViews = NSHashTable<WKWebView>.weakObjects()
+    private static var pageKey: UInt8 = 0
+    private static var observing = false
+    #if os(macOS)
+    private static var appearanceObservation: NSKeyValueObservation?
+    #endif
 
     /// Posted with the web view as `object` whenever its main frame turns dark or back.
     public static let didChangeNotification = Notification.Name("NookDarkSitesDidChange")
@@ -60,7 +67,14 @@ public enum DarkSites {
     private final class Page {
         /// Every frame that asked for its config, so a live change reaches each one.
         var frames: [WKFrameInfo] = []
+        /// The main frame's look, or the look it is switching to.
         var darkened = false
+        /// Bumped by each switch and each new document: only the latest switch calls the page and fades.
+        var generation = 0
+        #if os(macOS)
+        /// The snapshot laid over the web view while a switch runs.
+        var overlay: NSImageView?
+        #endif
     }
 
     /// Dark Reader, then Nook's helpers and boot, in one script so the order is fixed.
@@ -99,21 +113,98 @@ public enum DarkSites {
         ucc.addUserScript(WKUserScript(source: engineSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
         // The page world's stylesheet proxy; it talks to the engine through DOM events only.
         ucc.addUserScript(WKUserScript(source: proxySource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        if !observing {
+            observing = true
+            observe(settings)
+            #if os(macOS)
+            appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak settings] _, _ in
+                Task { @MainActor in if let settings { refresh(settings) } }
+            }
+            #endif
+        }
     }
 
     public static func isDarkened(_ webView: WKWebView) -> Bool {
-        pages.object(forKey: webView)?.darkened ?? false
+        existingPage(webView)?.darkened ?? false
     }
 
-    /// The one path for a live change: switches every frame that asked for its config.
-    static func transition(_ webView: WKWebView, to mode: DarkSitesMode) async {
-        let js = "return globalThis.__nookDarkSites?.setMode(mode)"
-        let args: [String: Any] = ["mode": darkens(mode) ? "on" : "off"]
-        for frame in page(webView).frames where !frame.isMainFrame {
-            webView.callAsyncJavaScript(js, arguments: args, in: frame, in: world, completionHandler: nil)
+    /// Fires once per change, so it re-arms itself. `onChange` runs before the new value is stored.
+    private static func observe(_ settings: NookSettingsService) {
+        withObservationTracking {
+            _ = settings.darkenLightSites
+            _ = settings.sitePermissions
+            _ = settings.boosts
+        } onChange: { [weak settings] in
+            Task { @MainActor in
+                guard let settings else { return }
+                observe(settings)
+                refresh(settings)
+            }
         }
-        _ = try? await webView.callAsyncJavaScript(js, arguments: args, in: nil, contentWorld: world)
-        setDarkened(webView, darkens(mode))
+    }
+
+    /// Brings every open page to the mode the settings and the appearance now give it, switching
+    /// only the pages whose look changes. A cached `dark` verdict keeps a `detect` page off.
+    private static func refresh(_ settings: NookSettingsService) {
+        for webView in webViews.allObjects {
+            guard let url = webView.url else { continue }
+            Task {
+                let mode = await mode(for: url, in: webView, settings: settings)
+                guard webView.url == url, isDarkened(webView) != darkens(mode) else { return }
+                await transition(webView, to: mode)
+            }
+        }
+    }
+
+    /// The one path for a live change: switches every frame that asked for its config, under a
+    /// crossfade on macOS. The target is set before any await, so a check made meanwhile sees it.
+    static func transition(_ webView: WKWebView, to mode: DarkSitesMode) async {
+        let page = page(webView)
+        let on = darkens(mode)
+        page.generation += 1
+        let generation = page.generation
+        setDarkened(webView, on)
+        #if os(macOS)
+        // A switch still running keeps its snapshot, which shows the look from before both.
+        if page.overlay == nil, webView.window != nil, !webView.isHiddenOrHasHiddenAncestor, !webView.bounds.isEmpty,
+           let image = try? await webView.takeSnapshot(configuration: nil), page.generation == generation {
+            let overlay = NSImageView(frame: webView.bounds)
+            overlay.image = image
+            overlay.imageScaling = .scaleAxesIndependently
+            overlay.autoresizingMask = [.width, .height]
+            webView.addSubview(overlay)
+            page.overlay = overlay
+        }
+        #endif
+        guard page.generation == generation else { return }
+        let js = "return globalThis.__nookDarkSites?.setMode(mode)"
+        let args: [String: Any] = ["mode": on ? "on" : "off"]
+        for frame in page.frames where !frame.isMainFrame {
+            webView.callAsyncJavaScript(js, arguments: args, in: frame, in: world) { result in
+                // A frame that has left the page stops being switched.
+                if case .failure(let error as WKError) = result, error.code == .javaScriptInvalidFrameTarget {
+                    page.frames.removeAll { $0 === frame }
+                }
+            }
+        }
+        // setMode resolves once the new look is painted. A page that stops painting (hidden, or
+        // gone into the back-forward cache) never resolves it, so the fade waits a second at most.
+        let (painted, finish) = AsyncStream<Void>.makeStream()
+        webView.callAsyncJavaScript(js, arguments: args, in: nil, in: world) { _ in finish.finish() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { finish.finish() }
+        for await _ in painted {}
+        guard page.generation == generation else { return }
+        #if os(macOS)
+        if let overlay = page.overlay {
+            page.overlay = nil
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.2
+                overlay.animator().alphaValue = 0
+            } completionHandler: {
+                MainActor.assumeIsolated { overlay.removeFromSuperview() }
+            }
+        }
+        #endif
     }
 
     static func darkens(_ mode: DarkSitesMode) -> Bool {
@@ -143,11 +234,27 @@ public enum DarkSites {
         return fixes.filter { key == $0.key || key.hasSuffix("." + $0.key) }.map(\.value).sorted().joined(separator: "\n")
     }
 
+    private static func existingPage(_ webView: WKWebView) -> Page? {
+        objc_getAssociatedObject(webView, &pageKey) as? Page
+    }
+
     private static func page(_ webView: WKWebView) -> Page {
-        if let page = pages.object(forKey: webView) { return page }
+        if let page = existingPage(webView) { return page }
         let page = Page()
-        pages.setObject(page, forKey: webView)
+        objc_setAssociatedObject(webView, &pageKey, page, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        webViews.add(webView)
         return page
+    }
+
+    /// A new document in the main frame: its frames start over, and a switch still running was
+    /// for the old one, so it stops and its snapshot goes.
+    private static func startDocument(_ page: Page) {
+        page.frames = []
+        page.generation += 1
+        #if os(macOS)
+        page.overlay?.removeFromSuperview()
+        page.overlay = nil
+        #endif
     }
 
     private static func setDarkened(_ webView: WKWebView, _ on: Bool) {
@@ -174,14 +281,15 @@ public enum DarkSites {
             switch body["type"] as? String {
             case "config":
                 let page = DarkSites.page(webView)
-                // A main-frame config starts a new document, so its frames start over.
-                if frame.isMainFrame { page.frames = [] }
+                if frame.isMainFrame { DarkSites.startDocument(page) }
                 page.frames.append(frame)
                 guard let settings, let url = webView.url else {
+                    if frame.isMainFrame { DarkSites.setDarkened(webView, false) }
                     return (["mode": "off", "verdict": NSNull(), "fixesCSS": ""], nil)
                 }
                 let mode = await DarkSites.mode(for: url, in: webView, settings: settings)
-                if frame.isMainFrame { DarkSites.setDarkened(webView, DarkSites.darkens(mode)) }
+                // A newer document may have asked meanwhile; its own answer sets the state.
+                if frame.isMainFrame, webView.url == url { DarkSites.setDarkened(webView, DarkSites.darkens(mode)) }
                 let name: String, verdict: Any
                 switch mode {
                 case .off: (name, verdict) = ("off", NSNull())
