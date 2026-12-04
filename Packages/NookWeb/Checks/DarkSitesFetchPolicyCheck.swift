@@ -47,6 +47,25 @@ struct DarkSitesFetchPolicyCheck {
         precondition(!DarkSitesFetchPolicy.accepts(mimeType: nil, kind: "css"))
         precondition(!DarkSitesFetchPolicy.accepts(mimeType: "text/css", kind: "other"))
 
+        // The person's blocker: what it refuses the page, Nook does not fetch either, asked as its own type.
+        var asked: [String] = []
+        let blocker = { (url: String, source: String, type: String) -> Bool in
+            asked.append("\(type) \(url) \(source)")
+            return url.contains("ads.")
+        }
+        let ads = URL(string: "https://ads.example/a.css")!
+        precondition(DarkSitesFetchPolicy.blockedByBlocker(ads, kind: "css", pageURL: page, blocking: true, matches: blocker))
+        precondition(asked == ["stylesheet https://ads.example/a.css https://www.mercadolivre.com.br/"])
+        precondition(DarkSitesFetchPolicy.blockedByBlocker(URL(string: "https://ads.example/b.png")!, kind: "image", pageURL: page,
+                                                           blocking: true, matches: blocker))
+        precondition(asked.last == "image https://ads.example/b.png https://www.mercadolivre.com.br/")
+        precondition(!DarkSitesFetchPolicy.blockedByBlocker(URL(string: "https://http2.mlstatic.com/a.css")!, kind: "css", pageURL: page,
+                                                            blocking: true, matches: blocker))
+        // The blocker off, or off for this site or tab: nothing is refused, and the rules are not asked.
+        asked = []
+        precondition(!DarkSitesFetchPolicy.blockedByBlocker(ads, kind: "css", pageURL: page, blocking: false, matches: blocker))
+        precondition(asked.isEmpty)
+
         // CSS comes back as UTF-8 whatever the page declared.
         let latin1 = Data("a::before{content:\"caf\u{E9}\"}".utf8CSSBytes(.isoLatin1))
         precondition(DarkSitesFetchPolicy.utf8CSS(latin1, textEncodingName: "iso-8859-1").flatMap { String(data: $0, encoding: .utf8) }

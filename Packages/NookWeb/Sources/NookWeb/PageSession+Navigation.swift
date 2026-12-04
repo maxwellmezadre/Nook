@@ -471,7 +471,10 @@ extension PageSession: WKNavigationDelegate {
                 FacebookTweaks.apply(for: url, in: webView, settings: settings)
                 RedditTweaks.apply(in: webView, settings: settings)
                 if let blocker = controller?.blocker { BoostTweaks.apply(for: url, in: webView, settings: settings, blocker: blocker) }
-                DarkSites.apply(for: url, in: webView, settings: settings, fetch: { await DarkSitesFetcher.shared.fetch($0) })
+                DarkSites.apply(for: url, in: webView, settings: settings, fetch: { [weak self] request in
+                    guard await self?.blocksDarkSitesFetch(request) == false else { return nil }
+                    return await DarkSitesFetcher.shared.fetch(request)
+                })
             }
         }
 
@@ -608,6 +611,18 @@ extension PageSession: WKNavigationDelegate {
 
         controller?.sessionDelegate?.addDownload(
             download, originalURL: originalURL, suggestedFilename: suggestedFilename)
+    }
+}
+
+// MARK: - Dark Sites fetches
+extension PageSession {
+    /// The person's blocker refuses this page the stylesheet or image Dark Reader asks for, so Nook does not
+    /// fetch it either. A blocker off, or off for this site or tab, refuses nothing.
+    func blocksDarkSitesFetch(_ request: DarkSitesFetchRequest) -> Bool {
+        guard let blocker = controller?.blocker else { return false }
+        return DarkSitesFetchPolicy.blockedByBlocker(request.url, kind: request.kind.rawValue, pageURL: request.pageURL,
+                                                     blocking: blocker.shouldApplyBlocking(to: self),
+                                                     matches: blocker.advancedRulesEngine.engine.matches(url:sourceURL:type:))
     }
 }
 

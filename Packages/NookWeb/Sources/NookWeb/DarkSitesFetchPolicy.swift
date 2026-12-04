@@ -53,6 +53,14 @@ enum DarkSitesFetchPolicy {
         return allowed(host: address, pageURL: pageURL)
     }
 
+    /// True when the person's blocker refuses the page this stylesheet or image, so Nook does not
+    /// fetch it either. `blocking` is false when the blocker is off, or off for the site or the tab;
+    /// `matches` is `BlockerEngine.matches(url:sourceURL:type:)`.
+    static func blockedByBlocker(_ url: URL, kind: String, pageURL: URL, blocking: Bool,
+                                 matches: (_ url: String, _ sourceURL: String, _ type: String) -> Bool) -> Bool {
+        blocking && matches(url.absoluteString, pageURL.absoluteString, kind == "css" ? "stylesheet" : "image")
+    }
+
     static func accepts(mimeType: String?, kind: String) -> Bool {
         guard let mime = mimeType?.lowercased().split(separator: ";").first?.trimmingCharacters(in: .whitespaces) else { return false }
         switch kind {
