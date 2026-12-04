@@ -212,6 +212,9 @@ private final class TaskDelegate: NSObject, URLSessionDataDelegate {
         return DarkSitesFetchReply(body: data.base64EncodedString(), mimeType: mime)
     }
 
+    // A delegate freed before it resolved (metrics that came after completion) still answers the page.
+    deinit { continuation?.resume(returning: nil) }
+
     private func resolve(_ reply: DarkSitesFetchReply?) {
         guard let continuation else { return }
         self.continuation = nil
