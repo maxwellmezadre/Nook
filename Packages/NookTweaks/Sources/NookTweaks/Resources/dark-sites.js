@@ -672,9 +672,10 @@
     configure();
     // A page back from the back-forward cache runs no script again, and the switches made while
     // it was away never reached it: every frame asks again. The main frame sends its own look,
-    // read as it comes back, so the answer neither waits for a check nor flips it twice.
+    // read as it comes back, so the answer neither waits for a check nor flips it twice. Only the
+    // browser's own event: a page or an ad frame could dispatch one to cancel switches.
     addEventListener('pageshow', (e) => {
-      if (e.persisted) configure({ restored: true, verdict: window === window.top ? readPageVerdict() : undefined });
+      if (e.persisted && e.isTrusted) configure({ restored: true, verdict: window === window.top ? readPageVerdict() : undefined });
     });
   }
 

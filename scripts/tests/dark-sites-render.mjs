@@ -150,7 +150,7 @@ try {
   // holds switches nothing. It counts the detector's reads, so the test waits for the last one
   // rather than a fixed time. The scripts are inlined, not evaluated, because csp.html forbids eval.
   const stub = (opts) => `const opts = ${JSON.stringify(opts)};
-    const log = globalThis.__log = { verdicts: [], reads: 0, switches: 0, switching: 0, painted: 0 };
+    const log = globalThis.__log = { verdicts: [], reads: 0, switches: 0, switching: 0, painted: 0, configs: 0 };
     // Each read adopts, for its own task, a sheet that holds every transition still.
     const adopted = Object.getOwnPropertyDescriptor(Document.prototype, 'adoptedStyleSheets');
     const still = (list) => list.some((s) => s.cssRules[0]?.cssText.includes('transition: none'));
@@ -162,6 +162,7 @@ try {
     globalThis.webkit = {
       buffers: opts.hint ? { nookDarkSites: { asUTF16String: () => JSON.stringify(opts.hint) } } : {},
       messageHandlers: { nookDarkSites: { postMessage(m) {
+        if (m.type === 'config') log.configs++;
         if (m.type === 'config') return replied.then(() => ({ mode: 'detect', verdict: opts.verdict || null, fixesCSS: '', ...opts.reply }));
         if (m.type === 'painted') log.painted++;
         if (m.type === 'verdict') {
@@ -239,6 +240,12 @@ try {
   is('cached dark, now light: darkened from the start', (await logOf('cached dark, now light')).darkAtStart, false);
   is('cached dark, now light: verdicts', await verdictsFor('cached dark, now light'), '["light"]');
   is('cached dark, now light: data-nook-dark (switched on)', await hasDarkAttr('cached dark, now light'), true);
+  // Only the browser's own pageshow (back from the back-forward cache) asks again; a page's does not.
+  is('a pageshow the page dispatches asks nothing', await detected['cached light'].evaluate(() => {
+    const before = __log.configs;
+    dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    return __log.configs - before;
+  }), 0);
 
   // The document-start hint (WebKit 27 buffers): used only when it is for this page's site, before
   // the reply; a reply that differs wins. The painted signal: once, from the main frame, after the
