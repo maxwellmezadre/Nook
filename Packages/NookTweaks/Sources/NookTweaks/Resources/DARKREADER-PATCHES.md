@@ -46,6 +46,10 @@ WebKit buffer (`window.webkit.buffers.nookDarkSites`, macOS and iOS 27) before t
 and the boot starts the engine from it at document start, before the first paint. The reply still
 comes and changes nothing when it agrees. On older systems the page waits for the reply as before.
 
-A new tab can still show a few white frames before its first paint. They come with the switch off and
-on a page that is dark itself, and neither the under-page colour, a background colour nor
-`drawsBackground` set on the new view changes them, so they are not Dark Sites' to fix.
+A new view also shows a few blank white frames between its commit and its first paint, with the
+switch off too and on a page that is dark itself. Neither the under-page colour, a background colour
+nor `drawsBackground` set on the view changes them. So when Dark Sites is on for a new view's first
+page, Nook lays a cover in the dark page colour over the view (it takes no clicks) until the boot
+posts `painted`: the config is applied and the page has had its first contentful paint, or has
+loaded, and two frames have passed. A failed or cancelled load lifts it, and so does a one-second
+cap. With the switch off there is no cover, and the white frames stay as they were.

@@ -84,6 +84,8 @@ public enum DarkSites {
         #if os(macOS)
         /// The snapshot laid over the web view while a switch runs.
         var overlay: NSImageView?
+        /// Hides a new view's blank frames until its first page has painted with its config.
+        var cover: NSView?
         #endif
     }
 
@@ -124,7 +126,10 @@ public enum DarkSites {
         let ucc = webView.configuration.userContentController
         Task {
             let mode = await mode(for: url, in: webView, settings: settings)
-            if fresh { tint(webView, darkens(mode)) }
+            if fresh {
+                tint(webView, darkens(mode))
+                if mode != .off { cover(webView) }
+            }
             hint(ucc, mode, for: url)
         }
         guard !installed.contains(ucc) else { return }
@@ -335,9 +340,45 @@ public enum DarkSites {
         #endif
     }
 
+    /// A new view shows a few blank white frames between its commit and its first paint, whatever
+    /// its under-page colour. A cover in the dark page colour hides them until the engine says the
+    /// page has painted with its config. It takes no clicks.
+    private static func cover(_ webView: WKWebView) {
+        #if os(macOS)
+        let page = page(webView)
+        guard page.cover == nil else { return }
+        let cover = Cover(frame: webView.bounds)
+        cover.wantsLayer = true
+        cover.layer?.backgroundColor = pageBackground.cgColor
+        cover.autoresizingMask = [.width, .height]
+        webView.addSubview(cover)
+        page.cover = cover
+        // A page that never says so (a hidden window, a load stopped before it asked) shows anyway.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak webView] in
+            if let webView { uncover(webView) }
+        }
+        #endif
+    }
+
+    /// Lifts the cover: the page has painted, or its load failed or was cancelled.
+    public static func uncover(_ webView: WKWebView) {
+        #if os(macOS)
+        guard let page = existingPage(webView), let cover = page.cover else { return }
+        page.cover = nil
+        cover.removeFromSuperview()
+        #endif
+    }
+
+    #if os(macOS)
+    private final class Cover: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+    #endif
+
     /// A main-frame document with no engine: it shows its own look, and live changes pass it by
     /// until the next document asks for its config.
     public static func noEngine(_ webView: WKWebView) {
+        uncover(webView)
         guard let page = existingPage(webView) else { return }
         startDocument(page, restored: false)
         page.hasEngine = false
@@ -434,6 +475,10 @@ public enum DarkSites {
                 DarkSites.page(webView).mode = .detect(value)
                 guard DarkSites.isDarkened(webView) != DarkSites.darkens(.detect(value)) else { return (nil, nil) }
                 await DarkSites.transition(webView, to: .detect(value))
+                return (nil, nil)
+
+            case "painted":
+                if frame.isMainFrame { DarkSites.uncover(webView) }
                 return (nil, nil)
 
             default:

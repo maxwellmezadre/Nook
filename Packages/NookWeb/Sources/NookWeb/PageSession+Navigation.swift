@@ -202,6 +202,8 @@ extension PageSession: WKNavigationDelegate {
         withError error: Error
     ) {
         loadingState = .didFail(error)
+        // A newer load still running keeps a new view's cover until its own page paints.
+        if !webView.isLoading { DarkSites.uncover(webView) }
 
         updateNavigationStateEnhanced(source: "didFail")
     }
@@ -287,6 +289,7 @@ extension PageSession: WKNavigationDelegate {
         // A newer load (WebKit's HTTP fallback, a typed address) still running owns the page.
         // A failure with no error page (a cancel) leaves one that is already up.
         if !webView.isLoading {
+            DarkSites.uncover(webView)
             if let failure = PageLoadError(error: error, attempted: attempted) { loadError = failure }
             nookBeganNavigation = false
         }

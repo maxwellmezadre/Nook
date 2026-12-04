@@ -528,6 +528,22 @@
   if (bridge) {
     DarkReader.setFetchMethod(fetchThroughNook);
     let started = null;
+    // Nook covers a new tab until its first page has painted with its config. The main frame
+    // says so once the config is applied and the page has painted (or loaded with nothing to
+    // paint), two frames later, so the painted frame is on screen first.
+    let painted = false, told = false;
+    const tell = () => {
+      if (told || !started || !painted) return;
+      told = true;
+      requestAnimationFrame(() => requestAnimationFrame(() => bridge.postMessage({ type: 'painted' }).catch(() => {})));
+    };
+    if (window === window.top) {
+      const onPaint = () => { painted = true; tell(); };
+      try {
+        new PerformanceObserver((list, observer) => { observer.disconnect(); onPaint(); }).observe({ type: 'paint', buffered: true });
+      } catch {}
+      addEventListener('load', onPaint, { once: true });
+    }
     const start = (c) => {
       started = c;
       fixes.css = c.fixesCSS || '';
@@ -535,6 +551,7 @@
       setMode(c.mode === 'on' || (c.mode === 'detect' && c.verdict !== 'dark') ? 'on' : 'off');
       // Only the main frame speaks for the site.
       if (c.mode === 'detect' && window === window.top) detect(c.verdict || null);
+      tell();
     };
     // The reply still comes, so Nook learns of the document; an answer the hint gave changes nothing.
     const configure = (restore) => bridge.postMessage({ type: 'config', ...restore }).then((c) => {
