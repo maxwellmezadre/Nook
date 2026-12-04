@@ -189,9 +189,11 @@ extension PageSession {
     @objc func darkSitesDidChange(_ note: Notification) {
         guard let webView = note.object as? WKWebView else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak webView] in
-            guard let self, let webView, self.loadingState == .didFinish else { return }
+            guard let self, let webView else { return }
+            // A load still running samples once it finishes, so it must not keep the colours from before.
             self.lastSampledDomain = nil
             self.lastTopBarDomain = nil
+            guard self.loadingState == .didFinish else { return }
             self.updateBackgroundColor(from: webView)
             self.extractTopBarColor(from: webView)
         }
