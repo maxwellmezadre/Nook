@@ -6,6 +6,7 @@
 //  Media, audio, picture-in-picture and page color state for a PageSession.
 //
 
+import NookTweaks
 import SwiftUI
 import WebKit
 
@@ -168,6 +169,9 @@ extension PageSession {
         if !themeColorObservedWebViews.contains(webView) {
             webView.addObserver(
                 self, forKeyPath: "themeColor", options: [.new, .initial], context: nil)
+            // Does not retain the session; it goes with the view's observers or with the session.
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(darkSitesDidChange(_:)), name: DarkSites.didChangeNotification, object: webView)
             themeColorObservedWebViews.add(webView)
         }
     }
@@ -175,7 +179,21 @@ extension PageSession {
     func removeThemeColorObserver(from webView: WKWebView) {
         if themeColorObservedWebViews.contains(webView) {
             webView.removeObserver(self, forKeyPath: "themeColor")
+            NotificationCenter.default.removeObserver(self, name: DarkSites.didChangeNotification, object: webView)
             themeColorObservedWebViews.remove(webView)
+        }
+    }
+
+    /// A page turned dark or back, with no navigation to sample it again. The switch posts before
+    /// the page repaints and fades, so the colours are read once that is over.
+    @objc func darkSitesDidChange(_ note: Notification) {
+        guard let webView = note.object as? WKWebView else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak webView] in
+            guard let self, let webView, self.loadingState == .didFinish else { return }
+            self.lastSampledDomain = nil
+            self.lastTopBarDomain = nil
+            self.updateBackgroundColor(from: webView)
+            self.extractTopBarColor(from: webView)
         }
     }
 

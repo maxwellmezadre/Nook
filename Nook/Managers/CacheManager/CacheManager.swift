@@ -121,6 +121,7 @@ class CacheManager: ObservableObject {
     
     func clearDiskCache() async {
         await dataStore.removeData(ofTypes: [WKWebsiteDataTypeDiskCache], modifiedSince: Date.distantPast)
+        DarkSitesFetcher.shared.removeAllCachedResponses()
         await loadCacheData() // Refresh the list
     }
     
@@ -199,6 +200,7 @@ class CacheManager: ObservableObject {
         
         // Also clear favicon cache
         FaviconCache.shared.clear()
+        DarkSitesFetcher.shared.removeAllCachedResponses()
     }
     
     func clearSpecificCache(_ cache: CacheInfo) async {

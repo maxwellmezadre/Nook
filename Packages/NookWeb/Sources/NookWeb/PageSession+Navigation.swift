@@ -548,6 +548,11 @@ extension PageSession: WKNavigationDelegate {
 
         if navigationResponse.isForMainFrame {
             pageAskedNotToStore = http?.value(forHTTPHeaderField: "Cache-Control")?.lowercased().contains("no-store") == true
+            // A PDF or an image may run no script, so may never ask Dark Sites for its config.
+            // One that does ask is configured as usual.
+            if let mime = navigationResponse.response.mimeType?.lowercased(), mime != "text/html", mime != "application/xhtml+xml" {
+                DarkSites.noEngine(webView)
+            }
         }
         decisionHandler(.allow)
     }

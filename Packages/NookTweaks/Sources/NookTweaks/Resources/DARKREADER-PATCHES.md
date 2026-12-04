@@ -35,3 +35,17 @@ Fetching needs no patch: Nook uses the public `DarkReader.setFetchMethod`.
 The proxy also answers a `__nookDarkSites__proxyPing` event on `document` by dispatching
 `__darkreader__inlineScriptsAllowed` (through the same gate). Nook sets `data-nook-dark`, fires the ping,
 then calls `DarkReader.enable`, because the at-injection event can fire before darkreader.js listens.
+
+## Notes
+
+No white flash (Task 8). The under-page colour alone did not stop it: the white frames were the
+page's own first paints (its `body { background: #fff }`), up to ten frames in a new tab, before the
+config reply reached the boot. A document-start `html` background would leave the body's box white,
+and `drawsBackground` changes only what shows behind the page. So Nook leaves the page's config in a
+WebKit buffer (`window.webkit.buffers.nookDarkSites`, macOS and iOS 27) before the navigation commits,
+and the boot starts the engine from it at document start, before the first paint. The reply still
+comes and changes nothing when it agrees. On older systems the page waits for the reply as before.
+
+A new tab can still show a few white frames before its first paint. They come with the switch off and
+on a page that is dark itself, and neither the under-page colour, a background colour nor
+`drawsBackground` set on the new view changes them, so they are not Dark Sites' to fix.

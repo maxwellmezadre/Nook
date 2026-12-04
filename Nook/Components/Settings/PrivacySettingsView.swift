@@ -286,6 +286,7 @@ struct PrivacySettingsView: View {
         isClearing = true
         Task {
             await removeWebsiteData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
+            DarkSitesFetcher.shared.removeAllCachedResponses()
             await cookieManager.loadCookies()
             await cacheManager.loadCacheData()
             await MainActor.run {
@@ -296,6 +297,7 @@ struct PrivacySettingsView: View {
     
     private func clearBrowsingHistory() {
         browserManager.historyManager.clearHistory()
+        nookSettings.clearDarkSiteVerdicts()
     }
 
     /// Tabs use one store per space; Peek and the base config have used the default.

@@ -444,15 +444,16 @@
 
   // Set while a page in "detect" mode still checks itself. Any switch from Nook ends it: Nook
   // switches a page only when a verdict changes its mode or the user changes the site's mode.
-  let detecting = false;
+  let detecting = false, detectRun = 0;
 
   // Checks the main frame at DOMContentLoaded, load and a second later (late single-page apps)
   // on a first visit, or once at load when the verdict is known, and posts each new verdict.
   function detect(cached) {
     let last = cached;
+    const run = ++detectRun;
     detecting = true;
     const check = () => {
-      if (!detecting) return;
+      if (!detecting || run !== detectRun) return;
       const value = readPageVerdict();
       if (value === last) return;
       last = value;
@@ -510,15 +511,37 @@
     });
   }
 
+  // The config Nook left for the page it is opening (WebKit 27 buffers), read before the first
+  // paint. Only when it is for this page's site: the buffer outlives the navigation it was for.
+  function readHint() {
+    try {
+      const buffer = globalThis.webkit?.buffers?.nookDarkSites;
+      if (!buffer) return null;
+      const hint = JSON.parse(buffer.asUTF16String());
+      const top = window === window.top ? location.origin : location.ancestorOrigins[location.ancestorOrigins.length - 1];
+      return hint.host === new URL(top).hostname.replace(/^\[|\]$/g, '') ? hint : null;
+    } catch {
+      return null;
+    }
+  }
+
   if (bridge) {
     DarkReader.setFetchMethod(fetchThroughNook);
-    const configure = (restore) => bridge.postMessage({ type: 'config', ...restore }).then((c) => {
+    let started = null;
+    const start = (c) => {
+      started = c;
       fixes.css = c.fixesCSS || '';
       // "detect" darkens until the page is measured, unless it is already known to be dark.
       setMode(c.mode === 'on' || (c.mode === 'detect' && c.verdict !== 'dark') ? 'on' : 'off');
       // Only the main frame speaks for the site.
       if (c.mode === 'detect' && window === window.top) detect(c.verdict || null);
+    };
+    // The reply still comes, so Nook learns of the document; an answer the hint gave changes nothing.
+    const configure = (restore) => bridge.postMessage({ type: 'config', ...restore }).then((c) => {
+      if (restore || !started || c.mode !== started.mode || c.verdict !== started.verdict || c.fixesCSS !== started.fixesCSS) start(c);
     }, () => {});
+    const hint = readHint();
+    if (hint) start(hint);
     configure();
     // A page back from the back-forward cache runs no script again, and the switches made while
     // it was away never reached it: every frame asks again. The main frame sends its own look,

@@ -11,8 +11,8 @@
 import Foundation
 import NookTweaks
 
-final class DarkSitesFetcher: @unchecked Sendable {
-    static let shared = DarkSitesFetcher()
+public final class DarkSitesFetcher: @unchecked Sendable {
+    public static let shared = DarkSitesFetcher()
 
     private let queue: OperationQueue = {
         let queue = OperationQueue()
@@ -44,6 +44,12 @@ final class DarkSitesFetcher: @unchecked Sendable {
         normal = Self.session(cache: URLCache(memoryCapacity: 8_000_000, diskCapacity: 100_000_000, directory: directory), queue: queue)
         // A private window leaves nothing on disk.
         privateSession = Self.session(cache: URLCache(memoryCapacity: 8_000_000, diskCapacity: 0, directory: nil), queue: queue)
+    }
+
+    /// For Settings › Privacy, when it clears the website data or the disk cache.
+    public func removeAllCachedResponses() {
+        normal.configuration.urlCache?.removeAllCachedResponses()
+        privateSession.configuration.urlCache?.removeAllCachedResponses()
     }
 
     func fetch(_ request: DarkSitesFetchRequest) async -> DarkSitesFetchReply? {

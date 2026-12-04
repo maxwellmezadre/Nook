@@ -61,6 +61,8 @@ public enum DarkSites {
 
     #if os(macOS)
     public static let pageBackground = NSColor(srgbRed: 0x18 / 255, green: 0x1a / 255, blue: 0x1b / 255, alpha: 1)
+    #else
+    public static let pageBackground = UIColor(red: 0x18 / 255, green: 0x1a / 255, blue: 0x1b / 255, alpha: 1)
     #endif
 
     /// What one web view's current document has told us.
@@ -75,6 +77,10 @@ public enum DarkSites {
         var generation = 0
         /// Bumped by each live refresh, so a page read that finishes after a newer refresh is dropped.
         var refreshes = 0
+        /// False for a main-frame document no script runs in (a PDF, an image) until the next one asks.
+        var hasEngine = true
+        /// The under-page colour is Nook's dark one.
+        var tinted = false
         #if os(macOS)
         /// The snapshot laid over the web view while a switch runs.
         var overlay: NSImageView?
@@ -110,8 +116,18 @@ public enum DarkSites {
     /// Main-frame navigation hook, next to Boost's. Installs once per controller; each document
     /// then asks for its own mode at document start.
     public static func apply(for url: URL, in webView: WKWebView, settings: NookSettingsService, fetch: @escaping DarkSitesFetch) {
+        guard let engineSource, let proxySource else { return }
+        // A view no page has configured yet shows its under-page colour until the first paint.
+        // A page already up stays until the next one paints, and the navigation may still be
+        // cancelled after this (Peek, a download), so the next document's own config tints it.
+        let fresh = existingPage(webView) == nil
         let ucc = webView.configuration.userContentController
-        guard !installed.contains(ucc), let engineSource, let proxySource else { return }
+        Task {
+            let mode = await mode(for: url, in: webView, settings: settings)
+            if fresh { tint(webView, darkens(mode)) }
+            hint(ucc, mode, for: url)
+        }
+        guard !installed.contains(ucc) else { return }
         installed.add(ucc)
         ucc.addScriptMessageHandler(Handler(settings: settings, fetch: fetch), contentWorld: world, name: handlerName)
         ucc.addUserScript(WKUserScript(source: engineSource, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world))
@@ -193,11 +209,13 @@ public enum DarkSites {
     /// crossfade on macOS. The target is set before any await, so a check made meanwhile sees it.
     static func transition(_ webView: WKWebView, to mode: DarkSitesMode) async {
         let page = page(webView)
+        guard page.hasEngine else { return }
         let on = darkens(mode)
         page.generation += 1
         let generation = page.generation
         page.mode = mode
         setDarkened(webView, on)
+        if let url = webView.url { hint(webView.configuration.userContentController, mode, for: url) }
         #if os(macOS)
         // A switch still running keeps its snapshot, which shows the look from before both.
         if page.overlay == nil, webView.window != nil, !webView.isHiddenOrHasHiddenAncestor, !webView.bounds.isEmpty,
@@ -261,6 +279,31 @@ public enum DarkSites {
                                     choice: settings.darkSiteChoice(for: host), boostDarkPage: boostDarkPage, verdict: verdict)
     }
 
+    /// The config the engine gets for a page whose main frame shows `host`.
+    static func answer(_ mode: DarkSitesMode, host: String?) -> [String: Any] {
+        let name: String, verdict: Any
+        switch mode {
+        case .off: (name, verdict) = ("off", NSNull())
+        case .on: (name, verdict) = ("on", NSNull())
+        case .detect(let v): (name, verdict) = ("detect", v?.rawValue ?? NSNull())
+        }
+        return ["mode": name, "verdict": verdict, "fixesCSS": fixesCSS(for: host)]
+    }
+
+    /// Leaves the config where the engine reads it at document start, so a page starts dark before
+    /// its first paint instead of a round trip later, when it is still white. Only the isolated
+    /// world sees the buffer. The host lets a document from another site ignore it. Older systems
+    /// have no buffers: their pages wait for the reply.
+    private static func hint(_ ucc: WKUserContentController, _ mode: DarkSitesMode, for url: URL) {
+        guard #available(macOS 27, iOS 27, *), installed.contains(ucc), let host = url.host else { return }
+        var config = answer(mode, host: host)
+        config["host"] = host
+        guard let data = try? JSONSerialization.data(withJSONObject: config), let json = String(data: data, encoding: .utf8) else { return }
+        let units = Array(json.utf16)
+        ucc.removeBuffer(named: handlerName, from: world)
+        ucc.addBuffer(units.span.bytes, name: handlerName, to: world)
+    }
+
     /// The fixes for `host` and the sites it belongs to.
     static func fixesCSS(for host: String?) -> String {
         guard let host else { return "" }
@@ -292,7 +335,26 @@ public enum DarkSites {
         #endif
     }
 
+    /// A main-frame document with no engine: it shows its own look, and live changes pass it by
+    /// until the next document asks for its config.
+    public static func noEngine(_ webView: WKWebView) {
+        guard let page = existingPage(webView) else { return }
+        startDocument(page, restored: false)
+        page.hasEngine = false
+        page.mode = .off
+        setDarkened(webView, false)
+    }
+
+    /// Overscroll, and a view before its first paint, show the under-page colour. nil gives back
+    /// WebKit's own, taken from the page. Only Nook's dark colour is undone: a sampled one stays.
+    private static func tint(_ webView: WKWebView, _ on: Bool) {
+        guard (existingPage(webView)?.tinted ?? false) != on else { return }
+        page(webView).tinted = on
+        webView.underPageBackgroundColor = on ? pageBackground : nil
+    }
+
     private static func setDarkened(_ webView: WKWebView, _ on: Bool) {
+        tint(webView, on)
         let page = page(webView)
         guard page.darkened != on else { return }
         page.darkened = on
@@ -318,6 +380,7 @@ public enum DarkSites {
                 let page = DarkSites.page(webView)
                 if frame.isMainFrame {
                     DarkSites.startDocument(page, restored: body["restored"] as? Bool == true)
+                    page.hasEngine = true
                 } else {
                     // WebKit gives a frame no public identity, so a frame that reloads comes back as
                     // a new entry. shortcut: only the newest 64 are kept; key them by frame if
@@ -343,13 +406,7 @@ public enum DarkSites {
                     page.mode = mode
                     DarkSites.setDarkened(webView, DarkSites.darkens(mode))
                 }
-                let name: String, verdict: Any
-                switch mode {
-                case .off: (name, verdict) = ("off", NSNull())
-                case .on: (name, verdict) = ("on", NSNull())
-                case .detect(let v): (name, verdict) = ("detect", v?.rawValue ?? NSNull())
-                }
-                return (["mode": name, "verdict": verdict, "fixesCSS": DarkSites.fixesCSS(for: url.host)], nil)
+                return (DarkSites.answer(mode, host: url.host), nil)
 
             case "fetch":
                 guard let raw = body["url"] as? String, let url = URL(string: raw),
