@@ -72,4 +72,43 @@ const proxy = readFileSync(res + 'darkreader-proxy.js', 'utf8');
 assert(proxy.includes('data-nook-dark') && proxy.includes('__darkreader__inlineScriptsAllowed'));
 assert(proxy.includes('__nookDarkSites__proxyPing'));
 new vm.Script(proxy);
+// The page-world proxy wraps nothing on a page that is not darkened, pinged or not. Once the page is
+// darkened, Nook's ping wraps the prototypes, once, and tells Dark Reader it may use the proxy.
+const proxyWorld = () => {
+  const w = vm.createContext({ location: { hostname: 'example.com' } });
+  vm.runInContext(`
+    for (const n of ['CSSStyleSheet', 'Element', 'CustomElementRegistry', 'Document', 'ShadowRoot', 'CSSStyleDeclaration']) globalThis[n] = class {};
+    CSSStyleDeclaration.prototype.setProperty = function setProperty() {};
+    Object.defineProperty(Document.prototype, 'styleSheets', { get() { return []; }, configurable: true });
+    globalThis.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
+    const attrs = new Set(), on = {};
+    globalThis.fired = [];
+    globalThis.darken = () => attrs.add('data-nook-dark');
+    globalThis.ping = () => document.dispatchEvent(new CustomEvent('__nookDarkSites__proxyPing'));
+    globalThis.document = { documentElement: { hasAttribute: (a) => attrs.has(a) },
+      addEventListener: (t, f) => (on[t] ||= []).push(f), removeEventListener() {},
+      dispatchEvent: (e) => { fired.push(e.type); (on[e.type] || []).forEach((f) => f(e)); return true; } };`, w);
+  w.native = w.CSSStyleDeclaration.prototype.setProperty;
+  w.wrapped = () => w.CSSStyleDeclaration.prototype.setProperty !== w.native;
+  return w;
+};
+const off = proxyWorld(), sheetsGetter = Object.getOwnPropertyDescriptor(off.Document.prototype, 'styleSheets').get;
+vm.runInContext(proxy, off);
+off.ping();
+assert(!off.wrapped() && Object.getOwnPropertyDescriptor(off.Document.prototype, 'styleSheets').get === sheetsGetter,
+  'proxy: prototypes untouched while the page is not darkened');
+assert(!off.fired.includes('__darkreader__inlineScriptsAllowed'), 'proxy: says nothing while the page is not darkened');
+off.darken(); off.ping();
+const wrapped = off.CSSStyleDeclaration.prototype.setProperty;
+assert(off.wrapped() && Object.getOwnPropertyDescriptor(off.Document.prototype, 'styleSheets').get !== sheetsGetter,
+  'proxy: wraps once the darkened page pings');
+assert(off.fired.includes('__darkreader__inlineScriptsAllowed'), 'proxy: tells Dark Reader on the ping');
+off.fired.length = 0; off.ping();
+assert(off.CSSStyleDeclaration.prototype.setProperty === wrapped && off.fired.includes('__darkreader__inlineScriptsAllowed'),
+  'proxy: wraps only once, and answers every ping');
+// The engine's world may run first and darken the page before this script listens: it wraps at once.
+const early = proxyWorld();
+early.darken();
+vm.runInContext(proxy, early);
+assert(early.wrapped() && early.fired.includes('__darkreader__inlineScriptsAllowed'), 'proxy: wraps at once on a page already darkened');
 console.log('check-dark-sites: ok');

@@ -1,9 +1,10 @@
-// Dark Reader 4.9.135 injectProxy, copied verbatim from darkreader.js except that every
-// document.dispatchEvent( goes through nookDispatch, which fires only while the page is darkened.
+// Dark Reader 4.9.135 injectProxy (MIT, see LICENSE-darkreader), copied verbatim from darkreader.js
+// except that every document.dispatchEvent( goes through nookDispatch, which fires only while the page
+// is darkened. As upstream, it wraps nothing until Dark Reader is turned on in this document.
 (function () {
-    const nookDispatch = (event) =>
-        document.documentElement.hasAttribute("data-nook-dark") &&
-        document.dispatchEvent(event);
+    const isDark = () =>
+        !!document.documentElement?.hasAttribute("data-nook-dark");
+    const nookDispatch = (event) => isDark() && document.dispatchEvent(event);
     function injectProxy(
         enableStyleSheetsProxy,
         enableCustomElementRegistryProxy
@@ -443,9 +444,18 @@
             });
         });
     }
-    injectProxy(true, true);
-    // Answers Nook's ping (darkreader.js may have loaded after the at-injection event).
-    document.addEventListener("__nookDarkSites__proxyPing", () =>
-        nookDispatch(new CustomEvent("__darkreader__inlineScriptsAllowed"))
-    );
+    // Nook darkens the page, then pings, then turns Dark Reader on. The first ping on a darkened page
+    // wraps the prototypes (injectProxy tells Dark Reader itself); later ones only tell it again. A
+    // page darkened before this script ran (the engine's world went first) is wrapped at once.
+    let injected = false;
+    const ping = () => {
+        if (injected) {
+            nookDispatch(new CustomEvent("__darkreader__inlineScriptsAllowed"));
+        } else if (isDark()) {
+            injected = true;
+            injectProxy(true, true);
+        }
+    };
+    document.addEventListener("__nookDarkSites__proxyPing", ping);
+    ping();
 })();

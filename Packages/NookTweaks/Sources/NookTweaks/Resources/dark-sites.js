@@ -578,8 +578,8 @@
       root.setAttribute('data-nook-dark', '');
       // Before Dark Reader, so its first darkened paint already leaves brand areas alone.
       startMarker();
-      // The page-world proxy answers with __darkreader__inlineScriptsAllowed, which Dark Reader
-      // may have missed when the proxy was injected.
+      // The page-world proxy wraps the page's prototypes on the first ping (none on a page never
+      // darkened) and answers each with __darkreader__inlineScriptsAllowed.
       document.dispatchEvent(new CustomEvent('__nookDarkSites__proxyPing'));
       DarkReader.enable(THEME, { ...fixes, css: KEEP_CSS + fixes.css });
     } else if (mode === 'off' && darkened) {

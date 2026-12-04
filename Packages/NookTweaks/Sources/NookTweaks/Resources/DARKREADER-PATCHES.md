@@ -28,19 +28,23 @@ They call `globalThis.__nookDarkSites` (defined by `dark-sites.js`) and do nothi
 
   Both `document.dispatchEvent(new CustomEvent("__darkreader__cleanUp"))` calls (in
   `createStaticStyleOverrides` and `removeProxy`) are removed too: Nook's proxy is a document-start user
-  script that lives as long as the document, and is inert while `data-nook-dark` is absent.
+  script that lives as long as the document. It wraps nothing until the document is first darkened, and
+  its events stay quiet while `data-nook-dark` is absent.
 - P2 also: `@layer` blocks are entered by `scopeCSS` (the user-agent sheet is wrapped in `@layer darkreader`),
   and selectors whose rightmost compound is `:host`/`:host(...)`/`:host-context(...)` stay unscoped.
 
-`darkreader-proxy.js` is `injectProxy` copied from this version, with every `document.dispatchEvent(`
-routed through a guard that fires only while `document.documentElement` has `data-nook-dark`.
-It is called as `injectProxy(true, true)`.
+`darkreader-proxy.js` is `injectProxy` copied from this version (MIT, see `LICENSE-darkreader`), with
+every `document.dispatchEvent(` routed through a guard that fires only while `document.documentElement`
+has `data-nook-dark`. As upstream, which injects the proxy only once Dark Reader is enabled, it calls
+`injectProxy(true, true)` once, on the first `__nookDarkSites__proxyPing` while the page is darkened (or
+at once, if the page is darkened already when the script runs). A page with the switch off keeps its
+native prototypes.
 
 Fetching needs no patch: Nook uses the public `DarkReader.setFetchMethod`.
 
-The proxy also answers a `__nookDarkSites__proxyPing` event on `document` by dispatching
-`__darkreader__inlineScriptsAllowed` (through the same gate). Nook sets `data-nook-dark`, fires the ping,
-then calls `DarkReader.enable`, because the at-injection event can fire before darkreader.js listens.
+Every later ping dispatches `__darkreader__inlineScriptsAllowed` again (through the same gate). Nook sets
+`data-nook-dark`, fires the ping, then calls `DarkReader.enable`, because the at-injection event can fire
+before darkreader.js listens.
 
 ## Notes
 
