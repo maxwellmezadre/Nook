@@ -28,7 +28,7 @@ public struct SettingsAppearanceTab: View {
             } header: {
                 Text("Theme")
             } footer: {
-                Text("Sites with their own dark theme are left as they are.")
+                Text("Sites with their own dark theme are left as they are. Light sites are darkened only while Nook is dark.")
             }
 
             // Every row here is about the Mac window: a sidebar side, the
