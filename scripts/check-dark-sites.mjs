@@ -27,6 +27,9 @@ assert.deepEqual(asked, ['x.jpg', 'width']);
 assert(N.fillsWithPicture('url("y.jpg")', 'auto 100%', (url, side) => side === 'height'));
 assert(!N.fillsWithPicture('url("x.jpg")', '100% auto', () => false) && !N.fillsWithPicture('url("x.jpg")', '50% auto', () => true));
 assert(!N.fillsWithPicture('none', 'cover'));
+// A gradient fills its box at auto (it has no size of its own); a picture does not. An underline does not.
+assert(N.fillsBox('auto', true) && N.fillsBox('100% auto', true) && N.fillsBox('cover', false));
+assert(!N.fillsBox('auto', false) && !N.fillsBox('100% 3.2px', true) && !N.fillsBox('50% 100%', true));
 assert.equal(N.scopeSelector('a, b > c'), `a${S}, b > c${S}`);
 assert.equal(N.scopeSelector('p::before'), `p${S}::before`);
 assert.equal(N.scopeSelector('p:after'), `p${S}:after`);

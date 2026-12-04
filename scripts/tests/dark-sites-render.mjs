@@ -106,6 +106,8 @@ try {
   is('#gradHeader kept (a gradient of vivid colours is a brand)', await kept('#gradHeader'), true);
   is('#gradSearch background (inside the brand: as designed)', await bg('#gradSearch'), 'rgb(255, 255, 255)');
   is('#softGrad kept (a gradient of light greys is no brand)', await kept('#softGrad'), false);
+  is('#highlight kept (a vivid gradient sized to a thin underline is no brand)', await kept('#highlight'), false);
+  above('#highlight text (the colour Dark Reader gives #333)', await fg('#highlight'), 0.4);
   below('iframe body background', await frame.$eval('body', (e) => getComputedStyle(e).backgroundColor), 0.05);
 
   // Off leaves no mark behind (data-nook-dark belongs to setMode).

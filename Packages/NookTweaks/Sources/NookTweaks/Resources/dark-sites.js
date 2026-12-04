@@ -21,15 +21,24 @@
   // fail one of these and are left to Dark Reader.
   const PICTURE_MIN_SIDE = 64, PICTURE_MAX_SHARE = 0.5;
 
+  const full = (v) => /^[\d.]+%$/.test(v) && parseFloat(v) >= 100;
+
+  // True when a layer's computed background-size fills its box: cover, contain or ≥ 100% both ways,
+  // and auto too for a gradient, which has no size of its own.
+  function fillsBox(size, gradient) {
+    const [w, h = 'auto'] = size.split(' '), whole = (v) => full(v) || (gradient && v === 'auto');
+    return size === 'cover' || size === 'contain' || (whole(w) && whole(h));
+  }
+
   // True when a url() layer of these computed values is sized cover, contain or ≥ 100% both ways.
   // A layer sized 100% one way and auto the other fills the box only when the picture's shape does
   // (Amazon's tiles): covers(url, side) says, side being the one at 100% (by default it does not).
   function fillsWithPicture(backgroundImage, backgroundSize, covers = () => false) {
-    const sizes = splitTop(backgroundSize), full = (v) => /^[\d.]+%$/.test(v) && parseFloat(v) >= 100;
+    const sizes = splitTop(backgroundSize);
     return splitTop(backgroundImage).some((layer, i) => {
       const size = sizes[i % sizes.length].trim(), [w, h = 'auto'] = size.split(' ');
       if (!layer.includes('url(')) return false;
-      if (size === 'cover' || size === 'contain' || (full(w) && full(h))) return true;
+      if (fillsBox(size, false)) return true;
       const url = /url\("(.*?)"\)/.exec(layer)?.[1];
       return !!url && ((full(w) && h === 'auto' && covers(url, 'width')) || (w === 'auto' && full(h) && covers(url, 'height')));
     });
@@ -275,11 +284,14 @@
     return { r, g, b, a: a / 255 };
   }
 
-  // A computed background-image that is only gradients of vivid colours (Shopee's orange header):
-  // a brand colour too. A picture layer, or one stop that is not vivid, and it is not.
-  function vividGradient(image) {
+  // A computed background that is only gradients, those that fill the box all of vivid colours
+  // (Shopee's orange header): a brand colour too. A picture layer, a stop that is not vivid, or no
+  // gradient that fills the box (a highlight drawn under a line of text), and it is not.
+  function vividGradient(image, size) {
     if (!image.includes('gradient(') || image.includes('url(')) return false;
-    const stops = image.match(/(?:rgba?|oklch|oklab|lab|lch|color)\([^()]*\)/g);
+    const sizes = splitTop(size);
+    const stops = splitTop(image).filter((layer, i) => fillsBox(sizes[i % sizes.length].trim(), true))
+      .join(',').match(/(?:rgba?|oklch|oklab|lab|lch|color)\([^()]*\)/g);
     return !!stops && stops.every((s) => { const c = rgbaOf(s); return isVivid(c.r, c.g, c.b, c.a); });
   }
 
@@ -345,7 +357,7 @@
     // Reads only: which mark el should carry. kept is the area el sits in (see keptBy).
     function decide(el, kept) {
       const cs = getComputedStyle(el), c = rgbaOf(cs.backgroundColor);
-      const vivid = isVivid(c.r, c.g, c.b, c.a) || vividGradient(cs.backgroundImage);
+      const vivid = isVivid(c.r, c.g, c.b, c.a) || vividGradient(cs.backgroundImage, cs.backgroundSize);
       const root = el === document.documentElement || el === document.body;
       // A picture 100% wide and as tall as its shape covers the box when it is at least as tall.
       const covers = (url, side) => {
@@ -666,6 +678,6 @@
     });
   }
 
-  globalThis.__nookDarkSites = { isVivid, fillsWithPicture, SCOPE, scopeSelector, scopeCSS, pageVerdict, readPageVerdict,
+  globalThis.__nookDarkSites = { isVivid, fillsBox, fillsWithPicture, SCOPE, scopeSelector, scopeCSS, pageVerdict, readPageVerdict,
     setMode: switchTo, startMarker, stopMarker };
 })();
