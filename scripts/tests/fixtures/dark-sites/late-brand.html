@@ -9,6 +9,8 @@
 <body>
 <div id="header"><input id="search" value="Search the store"></div>
 <p>A light page whose header colour comes from a cross-origin stylesheet.</p>
+<!-- The colour is set here, its use is in the cross-origin sheet: read after this element. -->
+<div id="loyalty" class="bar" style="--bar-bg: #e60063">A brand bar coloured by an inline variable</div>
 <!-- Served late by the render check, so the document is still loading while Dark Reader reads the sheet. -->
 <script src="https://nook.example/slow.js"></script>
 </body>

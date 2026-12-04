@@ -23,6 +23,27 @@
   #frame { width: 300px; height: 120px; border: 1px solid #ddd; }
   #late { width: 200px; padding: 16px; border: 1px solid #ddd; background: #fff; }
   #lateVivid { width: 200px; padding: 16px; background: #ff7a00; color: #fff; }
+  #drawer { display: none; }
+  #drawer.open { display: block; }
+  #hiddenIcon { display: inline-block; width: 0; height: 0; padding: 12px; color: #111; font-size: 11px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8'%3E%3Crect width='8' height='8' fill='%23333'/%3E%3C/svg%3E") center / contain no-repeat; }
+  .modern { width: 200px; padding: 8px 12px; color: #111; }
+  #oklchBrand { background: oklch(0.75 0.17 60); }
+  #labBrand { background: lab(62 45 70); }
+  #p3Brand { background: color(display-p3 1 0.85 0); }
+  #photoCard { position: relative; display: block; width: 300px; height: 200px; text-decoration: none; }
+  #photoCard img { display: block; width: 100%; height: 100%; }
+  #photoTitle { position: absolute; top: 16px; left: 16px; color: #0f1111; font-size: 18px; pointer-events: none; }
+  #productCard { width: 200px; padding: 12px; color: #111; }
+  #productCard img { display: block; width: 100px; height: 100px; }
+  #gradHeader { width: 400px; padding: 12px; background: linear-gradient(-180deg, #f53d2d, #f63); }
+  #gradSearch { width: 300px; padding: 8px; border: 0; background: #fff; color: #333; font: inherit; }
+  #lazyCard { position: relative; width: 300px; }
+  #lazyImg { display: block; }
+  #lazyTitle { position: absolute; top: 16px; left: 16px; color: #0f1111; font-size: 18px; }
+  .widthTile { width: 300px; height: 450px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='450'%3E%3Crect width='300' height='450' fill='%23dfe9df'/%3E%3C/svg%3E") 0 0 / 100% auto no-repeat; }
+  #stripTile { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='60'%3E%3Crect width='300' height='60' fill='%23dfe9df'/%3E%3C/svg%3E"); }
+  .widthTile h2 { margin: 0; padding: 16px; color: #0f1111; font-size: 18px; }
+  #softGrad { width: 200px; padding: 12px; color: #111; background: linear-gradient(#fff, #eee); }
 </style>
 </head>
 <body>
@@ -44,8 +65,24 @@
   <div id="tile"><h2 id="tileTitle">Text on a picture</h2></div>
   <iframe id="frame" srcdoc="<!doctype html><style>body { background: #fff; color: #000; font: 15px -apple-system, sans-serif; }</style><p>A white frame.</p>"></iframe>
   <button id="addLate">Add more</button>
+  <div id="drawer"><span id="hiddenIcon">3</span></div>
+  <button id="showDrawer">Show the drawer</button>
+  <div id="oklchBrand" class="modern">oklch() brand</div>
+  <div id="labBrand" class="modern">lab() brand</div>
+  <div id="p3Brand" class="modern">display-p3 brand</div>
+  <a id="photoCard" href="#"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='200'%3E%3Crect width='300' height='200' fill='%23e9eef2'/%3E%3Ccircle cx='220' cy='130' r='50' fill='%23c9d3db'/%3E%3C/svg%3E" alt=""><span id="photoTitle">Text over a photo</span></a>
+  <div id="productCard"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='200'%3E%3Crect width='300' height='200' fill='%23e9eef2'/%3E%3Ccircle cx='220' cy='130' r='50' fill='%23c9d3db'/%3E%3C/svg%3E" alt=""><p>A product card: its photo covers only part of it.</p></div>
+  <div id="gradHeader"><input id="gradSearch" value="Search the store"></div>
+  <div id="softGrad">A soft gradient is no brand</div>
+  <div id="widthTile" class="widthTile"><h2 id="widthTitle">A picture 100% wide that fills its tile</h2></div>
+  <div id="stripTile" class="widthTile"><h2 id="stripTitle">A strip 100% wide at the top of a tall box</h2></div>
+  <div id="lazyCard"><img id="lazyImg" alt=""><span id="lazyTitle">Text over a photo that loads late</span></div>
+  <button id="loadPhoto">Load the photo</button>
 </div>
 <script>
+  // Sized by its picture: the card is empty until the photo loads.
+  document.getElementById('loadPhoto').addEventListener('click', () => { document.getElementById('lazyImg').src = document.querySelector('#photoCard img').src; });
+  document.getElementById('showDrawer').addEventListener('click', () => document.getElementById('drawer').classList.add('open'));
   document.getElementById('addLate').addEventListener('click', () => {
     document.getElementById('main').insertAdjacentHTML('beforeend',
       '<div id="late">Added after load</div><div id="lateVivid">Added after load, vivid</div>');

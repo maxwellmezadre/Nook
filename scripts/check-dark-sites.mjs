@@ -20,6 +20,12 @@ assert(N.fillsWithPicture('url("x.jpg")', '100% 120%'));
 assert(!N.fillsWithPicture('url("bullet.svg")', 'auto'));               // a bullet or a sprite
 assert(!N.fillsWithPicture('url("x.jpg")', '100%') && !N.fillsWithPicture('url("x.jpg")', '300px 200px'));
 assert(!N.fillsWithPicture('url("x.jpg"), linear-gradient(red, blue)', 'auto, cover'));
+// 100% one way and auto the other: as the picture's shape says.
+const asked = [];
+assert(N.fillsWithPicture('url("x.jpg")', '100% auto', (url, side) => (asked.push(url, side), true)));
+assert.deepEqual(asked, ['x.jpg', 'width']);
+assert(N.fillsWithPicture('url("y.jpg")', 'auto 100%', (url, side) => side === 'height'));
+assert(!N.fillsWithPicture('url("x.jpg")', '100% auto', () => false) && !N.fillsWithPicture('url("x.jpg")', '50% auto', () => true));
 assert(!N.fillsWithPicture('none', 'cover'));
 assert.equal(N.scopeSelector('a, b > c'), `a${S}, b > c${S}`);
 assert.equal(N.scopeSelector('p::before'), `p${S}::before`);
@@ -49,6 +55,7 @@ assert.equal((dr.match(/__nookDarkSites\?\.isVivid/g) || []).length, 2, 'P1 in b
 assert(dr.includes('__nookDarkSites?.scopeSelector') && dr.includes('__nookDarkSites?.scopeCSS'), 'P2');
 assert(!dr.includes('createOrUpdateScript("darkreader--proxy")'), 'P3');
 assert(dr.includes('--nook-color: ${dec.sourceValue}'), 'P4');
+assert(dr.includes('overrideInlineVarsOfTypes([...this.changedTypeVars])'), 'P5');
 assert(!/dispatchEvent\(\s*new CustomEvent\("__darkreader__cleanUp"/.test(dr), 'P3 cleanUp');
 const g = vm.createContext({});
 vm.runInContext('globalThis.window = globalThis; globalThis.self = globalThis; globalThis.document = { hidden: false, addEventListener() {} }; globalThis.location = { hostname: "", href: "" }; globalThis.crypto = { randomUUID() { return "x"; } };', g);

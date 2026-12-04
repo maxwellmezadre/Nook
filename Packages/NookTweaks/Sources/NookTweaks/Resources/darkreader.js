@@ -4352,6 +4352,8 @@
                         });
                 }
             });
+            // Nook patch P5: inline styles that set these variables are read again.
+            overrideInlineVarsOfTypes([...this.changedTypeVars]);
             this.changedTypeVars.clear();
         }
         getModifierForVariable(options) {
@@ -6296,6 +6298,30 @@
     function resetInlineStyleLoopDetection() {
         inlineStyleParents.clear();
         parentTeardownCounts = new WeakMap();
+    }
+    // Nook patch P5: a variable set in an inline style (style="--bar: #e60063") is darkened by
+    // the type its uses give it. When a stylesheet that uses it is read after the inline style
+    // (a cross-origin sheet, fetched later), upstream never reads the inline style again, so the
+    // variable stays undarkened and its uses fall back to the darkened default colour.
+    function overrideInlineVarsOfTypes(varNames) {
+        if (!theme || varNames.length === 0) {
+            return;
+        }
+        const changed = new Set(varNames);
+        document.querySelectorAll('[style*="--"]').forEach((el) => {
+            for (let i = 0; i < el.style.length; i++) {
+                if (changed.has(el.style[i])) {
+                    inlineStyleCache.delete(el);
+                    overrideInlineStyle(
+                        el,
+                        theme,
+                        ignoredInlineSelectors,
+                        ignoredImageAnalysisSelectors
+                    );
+                    return;
+                }
+            }
+        });
     }
     function overrideInlineStyle(
         element,

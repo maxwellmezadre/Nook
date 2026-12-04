@@ -56,7 +56,11 @@ try {
   }
   await page.waitForTimeout(500);   // Dark Reader analyses the tile's picture asynchronously
   await page.click('#addLate');
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.click('#showDrawer');
+  await page.click('#loadPhoto');
+  await page.waitForFunction(() => document.querySelector('#lazyImg').naturalWidth > 0);
+  // A size change is seen after layout in one frame and marked in the next.
+  await page.evaluate(() => new Promise((r) => { const f = (n) => (n ? requestAnimationFrame(() => f(n - 1)) : r()); f(4); }));
   await page.screenshot({ path: shot });
   console.log('screenshot:', shot);
 
@@ -79,6 +83,29 @@ try {
   is('#tileTitle text (text on a picture keeps its colour)', await fg('#tileTitle'), 'rgb(15, 17, 17)');
   below('#late background (added after load)', await bg('#late'), 0.1);
   is('#lateVivid background', await bg('#lateVivid'), 'rgb(255, 122, 0)');
+  // Dark Reader keeps vivid backgrounds anyway, so the text tells whether the marker kept the area.
+  is('#lateVivid text (added after load: marked and kept)', await fg('#lateVivid'), 'rgb(255, 255, 255)');
+  is('#yellowBtn text (kept)', await fg('#yellowBtn'), 'rgb(15, 17, 17)');
+  const kept = (sel) => page.$eval(sel, (e) => e.hasAttribute('data-nook-keep'));
+  // Marked while hidden, then shown: its content box stays empty (padding sizes it), its border box grows.
+  is('#hiddenIcon kept once shown (a 24 px icon is no picture area)', await kept('#hiddenIcon'), false);
+  above('#hiddenIcon text', await fg('#hiddenIcon'), 0.6);
+  for (const sel of ['#oklchBrand', '#labBrand', '#p3Brand']) {
+    is(`${sel} kept (a vivid colour in a modern syntax is a brand)`, await kept(sel), true);
+    is(`${sel} text`, await fg(sel), 'rgb(17, 17, 17)');
+  }
+  // Text laid over an <img> that covers its card keeps its colour, as on a background picture.
+  is('#photoCard kept (an img covers it)', await kept('#photoCard'), true);
+  is('#photoTitle text (over the photo)', await fg('#photoTitle'), 'rgb(15, 17, 17)');
+  is('#widthTile kept (100% auto, and the picture is as tall as the tile)', await kept('#widthTile'), true);
+  is('#widthTitle text', await fg('#widthTitle'), 'rgb(15, 17, 17)');
+  is('#stripTile kept (100% auto, a strip that leaves most of the box bare)', await kept('#stripTile'), false);
+  is('#lazyCard kept (its img covers it once loaded)', await kept('#lazyCard'), true);
+  is('#lazyTitle text', await fg('#lazyTitle'), 'rgb(15, 17, 17)');
+  is('#productCard kept (its img covers only part of it)', await kept('#productCard'), false);
+  is('#gradHeader kept (a gradient of vivid colours is a brand)', await kept('#gradHeader'), true);
+  is('#gradSearch background (inside the brand: as designed)', await bg('#gradSearch'), 'rgb(255, 255, 255)');
+  is('#softGrad kept (a gradient of light greys is no brand)', await kept('#softGrad'), false);
   below('iframe body background', await frame.$eval('body', (e) => getComputedStyle(e).backgroundColor), 0.05);
 
   // Off leaves no mark behind (data-nook-dark belongs to setMode).
@@ -108,32 +135,72 @@ try {
   if (!(await late.evaluate(() => window.fallbackAtLoad))) fails.push('late page: the fallback was gone by load, so this case tests nothing');
   if (!(await late.$eval('#header', (e) => e.hasAttribute('data-nook-brand')))) fails.push('late page: #header not marked once the fallback emptied');
   is('late page #search background', await late.$eval('#search', (e) => getComputedStyle(e).backgroundColor), 'rgb(255, 255, 255)');
+  // Its colour is an inline variable, its use in the sheet read later: Dark Reader reads the
+  // inline style again once the sheet gives the variable its type (patch P5).
+  is('late page #loyalty background (a vivid inline variable)', await late.$eval('#loyalty', (e) => getComputedStyle(e).backgroundColor), 'rgb(230, 0, 99)');
+  if (!(await late.$eval('#loyalty', (e) => e.hasAttribute('data-nook-brand')))) fails.push('late page: #loyalty not marked as a brand');
 
-  // Detector: each page loads in "detect" mode with no verdict, through a stand-in for Nook's
-  // bridge that records the verdicts posted and, on the next task, switches the page as Nook does:
-  // only when the verdict changes how it looks. The scripts are inlined, not evaluated, because
-  // csp.html forbids eval.
-  const stub = `const verdicts = globalThis.__verdicts = [];
-    globalThis.webkit = { messageHandlers: { nookDarkSites: { postMessage(m) {
-      if (m.type === 'config') return Promise.resolve({ mode: 'detect', verdict: null, fixesCSS: '' });
-      if (m.type === 'verdict') {
-        verdicts.push(m.value);
-        const on = m.value === 'light';
-        if (on !== document.documentElement.hasAttribute('data-nook-dark')) setTimeout(() => __nookDarkSites.setMode(on ? 'on' : 'off'));
-      }
-      return Promise.resolve();
-    } } } };`;
+  // Detector, hint and painted signal. Each page loads through a stand-in for Nook's bridge. It
+  // answers config with "detect" and the verdict Nook has cached for the site (opts.verdict), or
+  // opts.reply; at once, or when the test calls __reply(). It leaves opts.hint in the document-start
+  // buffer and records what the page posts. On a verdict it switches the page as Nook does: on the
+  // next task, and only when the verdict changes how the page looks, so a cached verdict that still
+  // holds switches nothing. It counts the detector's reads, so the test waits for the last one
+  // rather than a fixed time. The scripts are inlined, not evaluated, because csp.html forbids eval.
+  const stub = (opts) => `const opts = ${JSON.stringify(opts)};
+    const log = globalThis.__log = { verdicts: [], reads: 0, switches: 0, switching: 0, painted: 0 };
+    // Each read adopts, for its own task, a sheet that holds every transition still.
+    const adopted = Object.getOwnPropertyDescriptor(Document.prototype, 'adoptedStyleSheets');
+    const still = (list) => list.some((s) => s.cssRules[0]?.cssText.includes('transition: none'));
+    Object.defineProperty(Document.prototype, 'adoptedStyleSheets', { ...adopted, set(v) {
+      if (still(v) && !still(adopted.get.call(this))) log.reads++;
+      adopted.set.call(this, v);
+    } });
+    const replied = opts.waitForReply ? new Promise((r) => { globalThis.__reply = r; }) : Promise.resolve();
+    globalThis.webkit = {
+      buffers: opts.hint ? { nookDarkSites: { asUTF16String: () => JSON.stringify(opts.hint) } } : {},
+      messageHandlers: { nookDarkSites: { postMessage(m) {
+        if (m.type === 'config') return replied.then(() => ({ mode: 'detect', verdict: opts.verdict || null, fixesCSS: '', ...opts.reply }));
+        if (m.type === 'painted') log.painted++;
+        if (m.type === 'verdict') {
+          log.verdicts.push(m.value);
+          const on = m.value === 'light';
+          if (on !== document.documentElement.hasAttribute('data-nook-dark')) {
+            log.switches++;
+            log.switching++;
+            setTimeout(() => __nookDarkSites.setMode(on ? 'on' : 'off').then(() => log.switching--));
+          }
+        }
+        return Promise.resolve();
+      } } } };`;
+  const atStart = ';\n__log.darkAtStart = document.documentElement.hasAttribute("data-nook-dark");';
   const detected = {};
-  for (const file of ['dark.html', 'scheme.html', 'marca-viva.html', 'csp.html', 'transition.html', 'scrim.html', 'backdrop.html']) {
-    const p = detected[file] = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
-    p.on('pageerror', (e) => fails.push(`${file} page error: ${e.message}`));
-    await p.route(/^https:\/\/nook\.example\//, (route) =>
+  const open = async (name, file, opts = {}) => {
+    const p = detected[name] = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark' });
+    p.on('pageerror', (e) => fails.push(`${name} page error: ${e.message}`));
+    await p.route(/^https:\/\/(nook|other)\.example\//, (route) =>
       route.fulfill({ path: root + 'scripts/tests/fixtures/dark-sites/' + new URL(route.request().url()).pathname.slice(1) }));
-    await p.addInitScript({ content: atDocumentStart(stub + scripts.join('\n;\n')) });
+    await p.addInitScript({ content: atDocumentStart(stub(opts) + scripts.join('\n;\n') + atStart) });
     await p.goto('https://nook.example/' + file);
-    await p.waitForTimeout(1500);   // the last check runs a second after load
-  }
-  const verdictsFor = (file) => detected[file].evaluate(() => JSON.stringify(globalThis.__verdicts));
+  };
+  const frames = (name, n) => detected[name].evaluate((n) => new Promise((r) => { const f = (k) => (k ? requestAnimationFrame(() => f(k - 1)) : r()); f(n); }), n);
+  // The detector is done once Nook has switched the page (a switch ends it) or its last read has
+  // run: three on a first visit (DOMContentLoaded, load, a second later), one at load when cached.
+  const settled = (name, reads) => detected[name].waitForFunction((reads) =>
+    (__log.switches && !__log.switching) || __log.reads >= reads, reads, { timeout: 10000 })
+    .catch(() => fails.push(`${name}: the detector stopped before its read number ${reads}`));
+  const firstVisits = ['dark.html', 'scheme.html', 'marca-viva.html', 'csp.html', 'transition.html', 'scrim.html', 'backdrop.html', 'hero.html', 'dark-wrapper.html'];
+  await Promise.all([
+    ...firstVisits.map((file) => open(file, file)),
+    ...[['cached light', 'light.html', 'light'], ['cached light, now dark', 'dark.html', 'light'], ['cached dark, now light', 'light.html', 'dark']]
+      .map(([name, file, verdict]) => open(name, file, { verdict, hint: { host: 'nook.example', mode: 'detect', verdict, fixesCSS: '' } })),
+  ]);
+  await Promise.all([
+    ...firstVisits.map((file) => settled(file, 3)),
+    ...['cached light', 'cached light, now dark', 'cached dark, now light'].map((name) => settled(name, 1)),
+  ]);
+  const logOf = (name) => detected[name].evaluate(() => globalThis.__log);
+  const verdictsFor = (file) => detected[file].evaluate(() => JSON.stringify(globalThis.__log.verdicts));
   const hasDarkAttr = (file) => detected[file].evaluate(() => document.documentElement.hasAttribute('data-nook-dark'));
   is('dark.html verdicts', await verdictsFor('dark.html'), '["dark"]');
   below('dark.html body background (left as is)', await detected['dark.html'].$eval('body', (e) => getComputedStyle(e).backgroundColor), 0.1);
@@ -154,6 +221,67 @@ try {
   is('transition.html read again', await reread('transition.html', ['body', 'h1']), '{"verdict":"light","same":true,"running":0}');
   is('scrim.html verdicts (a see-through scrim is looked through)', await verdictsFor('scrim.html'), '["light"]');
   is('backdrop.html verdicts (a backdrop with opacity is looked through)', await verdictsFor('backdrop.html'), '["light"]');
+  // html and body see-through: the canvas they show counts once, against the first screen.
+  is('hero.html verdicts (a vivid hero over a see-through root, white below)', await verdictsFor('hero.html'), '["light"]');
+  is('dark-wrapper.html verdicts (a dark wrapper over a see-through root)', await verdictsFor('dark-wrapper.html'), '["dark"]');
+  is('marca-viva.html reads (DOMContentLoaded, load and a second later; one post)', (await logOf('marca-viva.html')).reads, 3);
+
+  // A cached verdict, given at document start as Nook gives it: darkened or not from the start, read
+  // once at load, posted only when it changed.
+  is('cached light: verdicts (still light: nothing posted)', await verdictsFor('cached light'), '[]');
+  is('cached light: reads', (await logOf('cached light')).reads, 1);
+  is('cached light: darkened from the start', (await logOf('cached light')).darkAtStart, true);
+  is('cached light: data-nook-dark', await hasDarkAttr('cached light'), true);
+  is('cached light, now dark: verdicts', await verdictsFor('cached light, now dark'), '["dark"]');
+  is('cached light, now dark: data-nook-dark (switched off)', await hasDarkAttr('cached light, now dark'), false);
+  is('cached dark, now light: darkened from the start', (await logOf('cached dark, now light')).darkAtStart, false);
+  is('cached dark, now light: verdicts', await verdictsFor('cached dark, now light'), '["light"]');
+  is('cached dark, now light: data-nook-dark (switched on)', await hasDarkAttr('cached dark, now light'), true);
+
+  // The document-start hint (WebKit 27 buffers): used only when it is for this page's site, before
+  // the reply; a reply that differs wins. The painted signal: once, from the main frame, after the
+  // config is applied (from the hint or the reply) and the page has painted.
+  const hint = (host, mode) => ({ host, mode, verdict: null, fixesCSS: '' });
+  await Promise.all([
+    open('hint', 'light.html', { hint: hint('nook.example', 'on'), waitForReply: true, reply: { mode: 'on' } }),
+    open('hint for another site', 'light.html', { hint: hint('other.example', 'on'), waitForReply: true, reply: { mode: 'on' } }),
+    open('hint, reply differs', 'light.html', { hint: hint('nook.example', 'on'), waitForReply: true, reply: { mode: 'off' } }),
+    open('hint in a frame', 'frames.html', { hint: hint('nook.example', 'on'), waitForReply: true, reply: { mode: 'on' } }),
+  ]);
+  for (const name of Object.keys(detected).filter((n) => n.startsWith('hint'))) {
+    await detected[name].waitForFunction(() => document.readyState === 'complete');
+    await frames(name, 4);
+  }
+  const before = {};
+  for (const name of ['hint', 'hint for another site', 'hint, reply differs']) before[name] = await logOf(name);
+  is('hint: darkened at document start', before['hint'].darkAtStart, true);
+  below('hint: body background before the reply', await detected['hint'].$eval('body', (e) => getComputedStyle(e).backgroundColor), 0.05);
+  is('hint: painted before the reply', before['hint'].painted, 1);
+  is('hint for another site: darkened at document start', before['hint for another site'].darkAtStart, false);
+  is('hint for another site: painted before the reply (nothing applied yet)', before['hint for another site'].painted, 0);
+  is('hint, reply differs: darkened at document start', before['hint, reply differs'].darkAtStart, true);
+  const otherSite = await (await detected['hint in a frame'].$('#frame')).contentFrame();
+  const frameLog = await otherSite.evaluate(() => globalThis.__log);
+  is('hint in a frame: the frame (another site) darkened at document start, by its top site', frameLog.darkAtStart, true);
+  is('hint in a frame: the frame never says painted', frameLog.painted, 0);
+  is('hint in a frame: the main frame says painted', (await logOf('hint in a frame')).painted, 1);
+  // A frame with no viewport (display: none) is left alone until it shows.
+  const hiddenFrame = await (await detected['hint in a frame'].$('#hidden')).contentFrame();
+  const hiddenDark = () => hiddenFrame.evaluate(() => document.documentElement.hasAttribute('data-nook-dark'));
+  is('hint in a frame: a hidden frame is not darkened', await hiddenDark(), false);
+  await detected['hint in a frame'].evaluate(() => { document.getElementById('hidden').style.display = 'block'; });
+  await hiddenFrame.waitForFunction(() => document.documentElement.hasAttribute('data-nook-dark'), null, { timeout: 3000 }).catch(() => {});
+  is('hint in a frame: the frame is darkened once shown', await hiddenDark(), true);
+  for (const name of ['hint', 'hint for another site', 'hint, reply differs']) {
+    await detected[name].evaluate(() => __reply());
+    await detected[name].waitForFunction(() => __log.painted > 0).catch(() => {});
+    await frames(name, 2);
+  }
+  is('hint: data-nook-dark after an agreeing reply', await hasDarkAttr('hint'), true);
+  is('hint: painted once', (await logOf('hint')).painted, 1);
+  is('hint for another site: data-nook-dark after the reply', await hasDarkAttr('hint for another site'), true);
+  is('hint for another site: painted once, after the reply', (await logOf('hint for another site')).painted, 1);
+  is('hint, reply differs: data-nook-dark after the reply', await hasDarkAttr('hint, reply differs'), false);
 } finally {
   await browser.close();
 }

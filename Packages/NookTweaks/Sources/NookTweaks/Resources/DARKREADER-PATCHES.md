@@ -16,6 +16,12 @@ They call `globalThis.__nookDarkSites` (defined by `dark-sites.js`) and do nothi
   (`sourceValue`, same `!important`). `dark-sites.js` gives the topmost element of each kept area
   `color: var(--nook-color, #000)` (through the fixes CSS), so text that inherits its colour from
   the darkened page around a brand area keeps the page's colour.
+- P5 `VariablesStore.matchVariablesAndDependents`: once the variables whose type changed have
+  told their subscribers, `overrideInlineVarsOfTypes` (new, next to `overrideInlineStyle`) reads
+  again every inline style that sets one of them (elements matching `[style*="--"]`, cache entry dropped).
+  Upstream subscribes only rules, so a variable set inline (`style="--bar: #e60063"`) and used in a
+  stylesheet read later (a cross-origin sheet, fetched) stayed undarkened, and its uses fell back to
+  the darkened default (Mercado Livre's meli+ bar turned grey instead of keeping its magenta).
 - P3 `createStaticStyleOverrides` block that created `darkreader--proxy` (the
   `createOrUpdateScript("darkreader--proxy")` ... `proxyScript.remove()` block) is removed. Nook
   injects `darkreader-proxy.js` itself.

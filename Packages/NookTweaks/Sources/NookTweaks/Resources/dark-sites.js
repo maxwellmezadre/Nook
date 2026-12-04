@@ -22,11 +22,16 @@
   const PICTURE_MIN_SIDE = 64, PICTURE_MAX_SHARE = 0.5;
 
   // True when a url() layer of these computed values is sized cover, contain or ≥ 100% both ways.
-  function fillsWithPicture(backgroundImage, backgroundSize) {
-    const sizes = splitTop(backgroundSize);
+  // A layer sized 100% one way and auto the other fills the box only when the picture's shape does
+  // (Amazon's tiles): covers(url, side) says, side being the one at 100% (by default it does not).
+  function fillsWithPicture(backgroundImage, backgroundSize, covers = () => false) {
+    const sizes = splitTop(backgroundSize), full = (v) => /^[\d.]+%$/.test(v) && parseFloat(v) >= 100;
     return splitTop(backgroundImage).some((layer, i) => {
-      const size = sizes[i % sizes.length].trim(), pct = /^([\d.]+)% ([\d.]+)%$/.exec(size);
-      return layer.includes('url(') && (size === 'cover' || size === 'contain' || (!!pct && +pct[1] >= 100 && +pct[2] >= 100));
+      const size = sizes[i % sizes.length].trim(), [w, h = 'auto'] = size.split(' ');
+      if (!layer.includes('url(')) return false;
+      if (size === 'cover' || size === 'contain' || (full(w) && full(h))) return true;
+      const url = /url\("(.*?)"\)/.exec(layer)?.[1];
+      return !!url && ((full(w) && h === 'auto' && covers(url, 'width')) || (w === 'auto' && full(h) && covers(url, 'height')));
     });
   }
 
@@ -253,8 +258,44 @@
     }).observe(document, { childList: true, subtree: true });
   }
 
+  // One computed colour as sRGB bytes and alpha. rgb() and rgba() are read as they are; any other
+  // syntax (oklch(), lab(), color(display-p3 ...), as Tailwind v4 writes them) is painted on one
+  // canvas pixel, which maps it into sRGB.
+  let pixel = null;
+  function rgbaOf(color) {
+    const c = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(color);
+    if (c) return { r: +c[1], g: +c[2], b: +c[3], a: c[4] === undefined ? 1 : +c[4] };
+    pixel ||= new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+    pixel.clearRect(0, 0, 1, 1);
+    // A colour the canvas cannot read leaves the fill as it was: transparent, not the last colour.
+    pixel.fillStyle = '#0000';
+    pixel.fillStyle = color;
+    pixel.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = pixel.getImageData(0, 0, 1, 1).data;
+    return { r, g, b, a: a / 255 };
+  }
+
+  // A computed background-image that is only gradients of vivid colours (Shopee's orange header):
+  // a brand colour too. A picture layer, or one stop that is not vivid, and it is not.
+  function vividGradient(image) {
+    if (!image.includes('gradient(') || image.includes('url(')) return false;
+    const stops = image.match(/(?:rgba?|oklch|oklab|lab|lch|color)\([^()]*\)/g);
+    return !!stops && stops.every((s) => { const c = rgbaOf(s); return isVivid(c.r, c.g, c.b, c.a); });
+  }
+
+  // A photo card's photo: a child <img> (or the one in a child <picture>) of an element that holds
+  // more than the photo, so text may be laid over it (Amazon's tiles). Reads no layout.
+  function photoOf(el) {
+    if (el.childElementCount < 2) return null;
+    for (let c = el.firstElementChild; c; c = c.nextElementSibling) {
+      if (c.localName === 'img') return c;
+      if (c.localName === 'picture') return c.querySelector('img');
+    }
+    return null;
+  }
+
   // Marca viva marker (design.md, "Marca viva", steps 2, 4 and 5). Each element gets at most one
-  // mark: data-nook-brand (vivid background), data-nook-picture (background picture) or
+  // mark: data-nook-brand (vivid background), data-nook-picture (background picture, photo card) or
   // data-nook-overlay (laid out over the page from inside a brand or picture area). The nearest
   // mark at or above an element decides, which CSS cannot say, so the marker also writes the
   // outcome, data-nook-keep, on every element whose nearest mark is a brand or a picture.
@@ -282,26 +323,54 @@
       if (!frame) frame = requestAnimationFrame(pass);
     };
 
+    // Natural height / width of background pictures by URL, loaded once (from the cache: the page
+    // has painted them). The elements that asked before it was known are looked at again then.
+    const shapes = new Map();
+    function shapeOf(url, el) {
+      let s = shapes.get(url);
+      if (!s) {
+        shapes.set(url, s = { waiting: new Set() });
+        const img = new Image();
+        img.onload = img.onerror = () => {
+          if (img.naturalWidth) s.value = img.naturalHeight / img.naturalWidth;
+          s.waiting.forEach((e) => queue(checks, e));
+          s.waiting = null;
+        };
+        img.src = url;
+      }
+      s.waiting?.add(el);
+      return s.value;
+    }
+
     // Reads only: which mark el should carry. kept is the area el sits in (see keptBy).
     function decide(el, kept) {
-      const cs = getComputedStyle(el);
-      const c = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(cs.backgroundColor);
-      const vivid = !!c && isVivid(+c[1], +c[2], +c[3], c[4] === undefined ? 1 : +c[4]);
-      const picture = !vivid && el !== document.documentElement && el !== document.body &&
-        fillsWithPicture(cs.backgroundImage, cs.backgroundSize);
+      const cs = getComputedStyle(el), c = rgbaOf(cs.backgroundColor);
+      const vivid = isVivid(c.r, c.g, c.b, c.a) || vividGradient(cs.backgroundImage);
+      const root = el === document.documentElement || el === document.body;
+      // A picture 100% wide and as tall as its shape covers the box when it is at least as tall.
+      const covers = (url, side) => {
+        const shape = shapeOf(url, el), r = el.getBoundingClientRect(), box = r.height / r.width;
+        return shape !== undefined && (side === 'width' ? shape >= box - 0.02 : shape <= box + 0.02);
+      };
+      const picture = !vivid && !root && fillsWithPicture(cs.backgroundImage, cs.backgroundSize, covers);
       // Popovers and dialogs are positioned fixed or absolute by WebKit's own styles.
       const over = !!kept && (cs.position === 'absolute' || cs.position === 'fixed');
       if (over) candidates.add(el);
-      if (!vivid && !picture && !over) return '';
+      const photo = !vivid && !picture && !over && !root ? photoOf(el) : null;
+      if (!vivid && !picture && !over && !photo) return '';
       const r = el.getBoundingClientRect(), laidOut = el.getClientRects().length > 0;
       // A box that is laid out but empty paints no background. One not laid out at all (inside
       // display: none) is marked now, so it is right when it shows: a hidden positioned element
       // in a brand area is most often a menu that will open over the page.
       if (laidOut && (!r.width || !r.height)) return '';
       if (vivid) return BRAND;
-      if (picture) {
-        return !laidOut || (Math.min(r.width, r.height) >= PICTURE_MIN_SIDE &&
-          r.width * r.height < PICTURE_MAX_SHARE * innerWidth * innerHeight) ? PICTURE : '';
+      const fits = Math.min(r.width, r.height) >= PICTURE_MIN_SIDE && r.width * r.height < PICTURE_MAX_SHARE * innerWidth * innerHeight;
+      if (picture) return !laidOut || fits ? PICTURE : '';
+      if (photo) {
+        // A photo card when its photo covers it. Only once laid out: hidden, every box is empty.
+        const i = photo.getBoundingClientRect();
+        return laidOut && fits && i.left <= r.left + 2 && i.top <= r.top + 2 && i.right >= r.right - 2 &&
+          i.bottom >= r.bottom - 2 ? PICTURE : '';
       }
       if (!laidOut) return OVERLAY;
       const k = kept.getBoundingClientRect();
@@ -341,7 +410,7 @@
           // it are looked for in the next frame.
           if (checks.has(el) && m && m !== OVERLAY) queue(trees, el);
         }
-        if ((m || candidates.has(el)) && !observed.has(el)) { observed.add(el); sizes.observe(el); }
+        if ((m || candidates.has(el)) && !observed.has(el)) { observed.add(el); sizes.observe(el, { box: 'border-box' }); }
       }
       checks.clear();
       for (const el of dirty) resolve(el, !!el.parentElement?.hasAttribute(KEEP));
@@ -358,7 +427,9 @@
         else for (const n of r.addedNodes) if (n.nodeType === 1) queue(trees, n);
       }
     });
-    // A marked area that changes size can change the overlays inside it.
+    // A marked area that changes size can change the overlays inside it. The border box, so an
+    // element marked while hidden is measured when it shows even if its content box stays empty
+    // (an icon sized by its padding).
     const sizes = new ResizeObserver((entries) => {
       for (const { target } of entries) {
         if (!target.isConnected) { sizes.unobserve(target); observed.delete(target); candidates.delete(target); continue; }
@@ -368,7 +439,14 @@
     });
     // Elements parsed before their stylesheet arrived are measured again once it has.
     const loaded = () => queue(trees, document.documentElement);
+    // An <img> that gets its size when it loads (Amazon's tiles) may now cover its card.
+    const imageLoaded = ({ target }) => {
+      const p = target.localName === 'img' && target.parentElement;
+      const card = p && p.localName === 'picture' ? p.parentElement : p;
+      if (card) queue(checks, card);
+    };
     changes.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+    document.addEventListener('load', imageLoaded, true);
     if (document.readyState !== 'complete') addEventListener('load', loaded, { once: true });
     trees.add(document.documentElement);
     pass();
@@ -377,6 +455,7 @@
       sizes.disconnect();
       cancelAnimationFrame(frame);
       removeEventListener('load', loaded);
+      document.removeEventListener('load', imageLoaded, true);
     };
   }
 
@@ -388,15 +467,8 @@
     for (const el of document.querySelectorAll(marks.map((a) => `[${a}]`).join(','))) marks.forEach((a) => el.removeAttribute(a));
   }
 
-  // One computed colour, in any colour space, as sRGB bytes: painted on one canvas pixel.
-  let pixel = null;
   function sampleOf(el, weight) {
-    pixel ||= new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
-    pixel.clearRect(0, 0, 1, 1);
-    pixel.fillStyle = getComputedStyle(el).backgroundColor;
-    pixel.fillRect(0, 0, 1, 1);
-    const [r, g, b, a] = pixel.getImageData(0, 0, 1, 1).data;
-    return { r, g, b, a: a / 255, weight };
+    return { ...rgbaOf(getComputedStyle(el).backgroundColor), weight };
   }
 
   // Holds every transition still while the sheets go off and back on. Otherwise a background
@@ -426,6 +498,12 @@
         : document.querySelector('meta[name="color-scheme"]')?.content || '').split(/\s+/);
       if (scheme.includes('dark') && !scheme.includes('light')) return 'dark';
       const samples = [root, document.body].filter(Boolean).map((el) => sampleOf(el, 2));
+      // A see-through html and body (Tailwind's preflight) show the canvas: white, or WebKit's dark
+      // canvas when the page takes the dark scheme. Weighed once, so a dark first screen still wins.
+      if (samples.every((s) => s.a < 0.5)) {
+        const c = scheme.includes('dark') && matchMedia('(prefers-color-scheme: dark)').matches ? 30 : 255;
+        samples.push({ r: c, g: c, b: c, a: 1, weight: 2 });
+      }
       for (const [x, y] of [[0.5, 0.5], [0.33, 0.33], [0.66, 0.33]]) {
         for (let el = document.elementFromPoint(x * innerWidth, y * innerHeight); el; el = el.parentElement) {
           // Only a solid layer: a see-through scrim or backdrop shows the page under it.
@@ -544,11 +622,23 @@
       } catch {}
       addEventListener('load', onPaint, { once: true });
     }
+    // A frame with no viewport (an iframe with display: none; Mercado Livre keeps eight) shows
+    // nothing, yet Dark Reader in it keeps working every frame (Task 9: 13% of a core at rest).
+    // It takes its config once it has a size.
+    let sized = window === window.top || innerWidth > 0 || innerHeight > 0;
+    if (!sized) {
+      addEventListener('resize', function grow() {
+        if (!innerWidth && !innerHeight) return;
+        removeEventListener('resize', grow);
+        sized = true;
+        if (started) start(started);
+      });
+    }
     const start = (c) => {
       started = c;
       fixes.css = c.fixesCSS || '';
       // "detect" darkens until the page is measured, unless it is already known to be dark.
-      setMode(c.mode === 'on' || (c.mode === 'detect' && c.verdict !== 'dark') ? 'on' : 'off');
+      if (sized) setMode(c.mode === 'on' || (c.mode === 'detect' && c.verdict !== 'dark') ? 'on' : 'off');
       // Only the main frame speaks for the site.
       if (c.mode === 'detect' && window === window.top) detect(c.verdict || null);
       tell();
