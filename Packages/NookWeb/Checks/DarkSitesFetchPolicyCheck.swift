@@ -66,6 +66,24 @@ struct DarkSitesFetchPolicyCheck {
         precondition(!DarkSitesFetchPolicy.blockedByBlocker(ads, kind: "css", pageURL: page, blocking: false, matches: blocker))
         precondition(asked.isEmpty)
 
+        // The fetch cache keeps each profile's and each top site's copies apart: the partition goes in the
+        // fragment, which URLCache keys on and a request never sends. A hit in one partition never answers
+        // another, so a page cannot time a sheet to learn what was visited elsewhere.
+        let sheet = URL(string: "https://cdn.example/a.css?v=2#x")!
+        let underA = DarkSitesFetchPolicy.cacheURL(sheet, partition: "profile-1/www.a.com")!
+        let underB = DarkSitesFetchPolicy.cacheURL(sheet, partition: "profile-1/www.b.com")!
+        let otherProfile = DarkSitesFetchPolicy.cacheURL(sheet, partition: "profile-2/www.a.com")!
+        precondition(underA.scheme == sheet.scheme && underA.host == sheet.host && underA.path == sheet.path && underA.query == sheet.query)
+        precondition(underA != underB && underA != otherProfile)
+        let cache = URLCache(memoryCapacity: 1_000_000, diskCapacity: 0, directory: nil)
+        let stored = HTTPURLResponse(url: underA, statusCode: 200, httpVersion: "HTTP/1.1",
+                                     headerFields: ["Content-Type": "text/css", "Cache-Control": "max-age=600"])!
+        cache.storeCachedResponse(CachedURLResponse(response: stored, data: Data("a{}".utf8)), for: URLRequest(url: underA))
+        precondition(cache.cachedResponse(for: URLRequest(url: underA)) != nil)
+        precondition(cache.cachedResponse(for: URLRequest(url: underB)) == nil)
+        precondition(cache.cachedResponse(for: URLRequest(url: otherProfile)) == nil)
+        precondition(cache.cachedResponse(for: URLRequest(url: sheet)) == nil)
+
         // CSS comes back as UTF-8 whatever the page declared.
         let latin1 = Data("a::before{content:\"caf\u{E9}\"}".utf8CSSBytes(.isoLatin1))
         precondition(DarkSitesFetchPolicy.utf8CSS(latin1, textEncodingName: "iso-8859-1").flatMap { String(data: $0, encoding: .utf8) }

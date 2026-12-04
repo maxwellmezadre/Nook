@@ -23,6 +23,8 @@ public final class DarkSitesFetcher: @unchecked Sendable {
     }()
     private let normal: URLSession
     private let privateSession: URLSession
+    /// Private windows' copies, in memory only, until the last private window closes.
+    private let privateCache = URLCache(memoryCapacity: 8_000_000, diskCapacity: 0, directory: nil)
 
     private static func session(cache: URLCache, queue: OperationQueue) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
@@ -43,25 +45,34 @@ public final class DarkSitesFetcher: @unchecked Sendable {
             .appendingPathComponent(bundle).appendingPathComponent("DarkSitesFetch")
         normal = Self.session(cache: URLCache(memoryCapacity: 8_000_000, diskCapacity: 100_000_000, directory: directory), queue: queue)
         // A private window leaves nothing on disk.
-        privateSession = Self.session(cache: URLCache(memoryCapacity: 8_000_000, diskCapacity: 0, directory: nil), queue: queue)
+        privateSession = Self.session(cache: privateCache, queue: queue)
     }
 
-    /// For Settings › Privacy, when it clears the website data or the disk cache.
+    /// When the website data or the cache is cleared: every partition goes.
     public func removeAllCachedResponses() {
         normal.configuration.urlCache?.removeAllCachedResponses()
-        privateSession.configuration.urlCache?.removeAllCachedResponses()
+        privateCache.removeAllCachedResponses()
     }
 
-    func fetch(_ request: DarkSitesFetchRequest) async -> DarkSitesFetchReply? {
-        guard DarkSitesFetchPolicy.allows(request.url, pageURL: request.pageURL) else { return nil }
-        var urlRequest = URLRequest(url: request.url)
+    /// When the last private window closes.
+    public func removePrivateCachedResponses() {
+        privateCache.removeAllCachedResponses()
+    }
+
+    /// `partition` names the page's data store and top site: the reply is cached under it only (see
+    /// `DarkSitesFetchPolicy.cacheURL`).
+    func fetch(_ request: DarkSitesFetchRequest, partition: String) async -> DarkSitesFetchReply? {
+        guard DarkSitesFetchPolicy.allows(request.url, pageURL: request.pageURL),
+              let url = DarkSitesFetchPolicy.cacheURL(request.url, partition: partition)
+        else { return nil }
+        var urlRequest = URLRequest(url: url)
         urlRequest.httpMethod = "GET"
         urlRequest.httpShouldHandleCookies = false
         urlRequest.setValue(request.kind == .css ? "text/css,*/*;q=0.1" : "image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
         let session = request.isPrivate ? privateSession : normal
         let cache = session.configuration.urlCache
         return await withCheckedContinuation { continuation in
-            let delegate = TaskDelegate(request: request, cache: cache, queue: queue, continuation: continuation)
+            let delegate = TaskDelegate(request: request, partition: partition, cache: cache, queue: queue, continuation: continuation)
             let task = session.dataTask(with: urlRequest)
             delegate.task = task
             task.delegate = delegate
@@ -73,6 +84,7 @@ public final class DarkSitesFetcher: @unchecked Sendable {
 /// One fetch. Every callback runs on the fetcher's serial queue.
 private final class TaskDelegate: NSObject, URLSessionDataDelegate {
     private let request: DarkSitesFetchRequest
+    private let partition: String
     private let cache: URLCache?
     private let queue: OperationQueue
     private var continuation: CheckedContinuation<DarkSitesFetchReply?, Never>?
@@ -84,8 +96,10 @@ private final class TaskDelegate: NSObject, URLSessionDataDelegate {
     private var proposed: CachedURLResponse?
     weak var task: URLSessionDataTask?
 
-    init(request: DarkSitesFetchRequest, cache: URLCache?, queue: OperationQueue, continuation: CheckedContinuation<DarkSitesFetchReply?, Never>) {
+    init(request: DarkSitesFetchRequest, partition: String, cache: URLCache?, queue: OperationQueue,
+         continuation: CheckedContinuation<DarkSitesFetchReply?, Never>) {
         self.request = request
+        self.partition = partition
         self.cache = cache
         self.queue = queue
         self.continuation = continuation
@@ -135,12 +149,17 @@ private final class TaskDelegate: NSObject, URLSessionDataDelegate {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard let url = newRequest.url, DarkSitesFetchPolicy.allows(url, pageURL: request.pageURL) else {
+        // The target is cached in the same partition, whatever fragment the redirect gave it.
+        guard let url = newRequest.url, DarkSitesFetchPolicy.allows(url, pageURL: request.pageURL),
+              let partitioned = DarkSitesFetchPolicy.cacheURL(url, partition: partition)
+        else {
             failed = true
             completionHandler(nil)
             return
         }
-        completionHandler(newRequest)
+        var next = newRequest
+        next.url = partitioned
+        completionHandler(next)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {

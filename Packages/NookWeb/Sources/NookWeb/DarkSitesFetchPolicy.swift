@@ -61,6 +61,16 @@ enum DarkSitesFetchPolicy {
         blocking && matches(url.absoluteString, pageURL.absoluteString, kind == "css" ? "stylesheet" : "image")
     }
 
+    /// The URL a fetch is made and cached under: the same resource, with the partition (data store and
+    /// top site) as its fragment. URLCache keys on the whole URL and a request never sends its fragment,
+    /// so a copy cached for one profile or top site never answers another, and a page cannot time a
+    /// sheet to learn which sites were visited elsewhere.
+    static func cacheURL(_ url: URL, partition: String) -> URL? {
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.fragment = "nook-partition=" + partition
+        return components?.url
+    }
+
     static func accepts(mimeType: String?, kind: String) -> Bool {
         guard let mime = mimeType?.lowercased().split(separator: ";").first?.trimmingCharacters(in: .whitespaces) else { return false }
         switch kind {

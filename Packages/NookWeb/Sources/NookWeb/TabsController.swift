@@ -747,6 +747,8 @@ public final class TabsController {
         if window.privateTree != nil {
             for itemID in Array(window.privateSessions.keys) { endSession(itemID) }
             window.privateTree = nil
+            // The last private window takes Dark Sites' private fetch cache with it.
+            if privateWindows.isEmpty { DarkSitesFetcher.shared.removePrivateCachedResponses() }
             return
         }
         let others = regularWindows.filter { $0.id != window.id }

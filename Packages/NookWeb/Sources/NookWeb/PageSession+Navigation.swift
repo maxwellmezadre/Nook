@@ -472,8 +472,8 @@ extension PageSession: WKNavigationDelegate {
                 RedditTweaks.apply(in: webView, settings: settings)
                 if let blocker = controller?.blocker { BoostTweaks.apply(for: url, in: webView, settings: settings, blocker: blocker) }
                 DarkSites.apply(for: url, in: webView, settings: settings, fetch: { [weak self] request in
-                    guard await self?.blocksDarkSitesFetch(request) == false else { return nil }
-                    return await DarkSitesFetcher.shared.fetch(request)
+                    guard let partition = await self?.darkSitesFetchPartition(request) else { return nil }
+                    return await DarkSitesFetcher.shared.fetch(request, partition: partition)
                 })
             }
         }
@@ -616,13 +616,18 @@ extension PageSession: WKNavigationDelegate {
 
 // MARK: - Dark Sites fetches
 extension PageSession {
-    /// The person's blocker refuses this page the stylesheet or image Dark Reader asks for, so Nook does not
-    /// fetch it either. A blocker off, or off for this site or tab, refuses nothing.
-    func blocksDarkSitesFetch(_ request: DarkSitesFetchRequest) -> Bool {
-        guard let blocker = controller?.blocker else { return false }
-        return DarkSitesFetchPolicy.blockedByBlocker(request.url, kind: request.kind.rawValue, pageURL: request.pageURL,
-                                                     blocking: blocker.shouldApplyBlocking(to: self),
-                                                     matches: blocker.advancedRulesEngine.engine.matches(url:sourceURL:type:))
+    /// The partition a Dark Reader fetch for this page is cached in: the page's data store (its profile)
+    /// and top site, so a copy cached for one never answers another. Nil when the fetch must not be
+    /// made: the person's blocker refuses this page the stylesheet or image, so Nook does not fetch it
+    /// either. A blocker off, or off for this site or tab, refuses nothing.
+    func darkSitesFetchPartition(_ request: DarkSitesFetchRequest) -> String? {
+        if let blocker = controller?.blocker,
+           DarkSitesFetchPolicy.blockedByBlocker(request.url, kind: request.kind.rawValue, pageURL: request.pageURL,
+                                                 blocking: blocker.shouldApplyBlocking(to: self),
+                                                 matches: blocker.advancedRulesEngine.engine.matches(url:sourceURL:type:)) {
+            return nil
+        }
+        return "\(profile?.id.uuidString ?? "default")/\(webView?.url?.host ?? "")"
     }
 }
 
