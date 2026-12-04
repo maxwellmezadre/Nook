@@ -223,10 +223,11 @@ public enum DarkSites {
         setDarkened(webView, on)
         if let url = webView.url { hint(webView.configuration.userContentController, mode, for: url) }
         #if os(macOS)
-        // A switch still running keeps its snapshot, which shows the look from before both.
-        if page.overlay == nil, webView.window != nil, !webView.isHiddenOrHasHiddenAncestor, !webView.bounds.isEmpty,
+        // A switch still running keeps its snapshot, which shows the look from before both. Under the
+        // new-tab cover there is nothing to fade.
+        if page.overlay == nil, page.cover == nil, webView.window != nil, !webView.isHiddenOrHasHiddenAncestor, !webView.bounds.isEmpty,
            let image = try? await webView.takeSnapshot(configuration: nil), page.generation == generation {
-            let overlay = NSImageView(frame: webView.bounds)
+            let overlay = Snapshot(frame: webView.bounds)
             overlay.image = image
             overlay.imageScaling = .scaleAxesIndependently
             overlay.autoresizingMask = [.width, .height]
@@ -372,6 +373,11 @@ public enum DarkSites {
 
     #if os(macOS)
     private final class Cover: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    /// The crossfade's snapshot: clicks reach the page under it while it fades.
+    private final class Snapshot: NSImageView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
     #endif
