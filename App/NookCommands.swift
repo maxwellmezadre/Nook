@@ -432,20 +432,11 @@ struct NookCommands: Commands {
                 }
 
                 Button("Clear Browsing History") {
-                    browserManager.historyManager.clearHistory()
+                    browserManager.clearBrowsingHistory()
                 }
 
                 Button("Clear All Website Data") {
-                    Task {
-                        // Tabs use one store per space; Peek and the base config have used the default.
-                        let tabs = browserManager.tabs
-                        let dataStores: [WKWebsiteDataStore] = tabs.orderedSpaces.compactMap { tabs.profile(forSpace: $0.id)?.dataStore }
-                            + [WKWebsiteDataStore.default()]
-                        let dataTypes = WKWebsiteDataStore.allWebsiteDataTypes()
-                        for dataStore in dataStores {
-                            await dataStore.removeData(ofTypes: dataTypes, modifiedSince: Date.distantPast)
-                        }
-                    }
+                    Task { await browserManager.clearAllWebsiteData() }
                 }
             }
 

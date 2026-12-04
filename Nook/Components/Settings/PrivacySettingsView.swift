@@ -285,8 +285,7 @@ struct PrivacySettingsView: View {
     private func clearAllWebsiteData() {
         isClearing = true
         Task {
-            await removeWebsiteData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
-            DarkSitesFetcher.shared.removeAllCachedResponses()
+            await browserManager.clearAllWebsiteData()
             await cookieManager.loadCookies()
             await cacheManager.loadCacheData()
             await MainActor.run {
@@ -296,19 +295,7 @@ struct PrivacySettingsView: View {
     }
     
     private func clearBrowsingHistory() {
-        browserManager.historyManager.clearHistory()
-        nookSettings.clearDarkSiteVerdicts()
-    }
-
-    /// Tabs use one store per space; Peek and the base config have used the default.
-    @MainActor
-    private func removeWebsiteData(ofTypes dataTypes: Set<String>) async {
-        let tabs = browserManager.tabs
-        let dataStores: [WKWebsiteDataStore] = tabs.orderedSpaces.compactMap { tabs.profile(forSpace: $0.id)?.dataStore }
-            + [WKWebsiteDataStore.default()]
-        for dataStore in dataStores {
-            await dataStore.removeData(ofTypes: dataTypes, modifiedSince: Date.distantPast)
-        }
+        browserManager.clearBrowsingHistory()
     }
     
         
@@ -349,7 +336,7 @@ struct PrivacySettingsView: View {
     private func clearAllCache() {
         isClearing = true
         Task {
-            await removeWebsiteData(ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache])
+            await browserManager.removeWebsiteData(ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache])
             await cacheManager.clearAllCache()
             await MainActor.run {
                 isClearing = false

@@ -903,6 +903,27 @@ class BrowserManager: ObservableObject {
         }
     }
 
+    /// History, and the dark-site verdicts with it (a list of visited hosts). Settings and the menu bar both call this.
+    func clearBrowsingHistory() {
+        historyManager.clearHistory()
+        nookSettings?.clearDarkSiteVerdicts()
+    }
+
+    /// Every store's website data, and Dark Sites' fetch caches with it. Settings and the menu bar both call this.
+    func clearAllWebsiteData() async {
+        await removeWebsiteData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
+        DarkSitesFetcher.shared.removeAllCachedResponses()
+    }
+
+    /// Tabs use one store per space; Peek and the base config have used the default.
+    func removeWebsiteData(ofTypes dataTypes: Set<String>) async {
+        let dataStores: [WKWebsiteDataStore] = tabs.orderedSpaces.compactMap { tabs.profile(forSpace: $0.id)?.dataStore }
+            + [WKWebsiteDataStore.default()]
+        for dataStore in dataStores {
+            await dataStore.removeData(ofTypes: dataTypes, modifiedSince: Date.distantPast)
+        }
+    }
+
     /// History written before entries carried a space belongs to the first space.
     func migrateUnassignedDataToDefaultProfile() {
         guard let firstSpace = tabs.orderedSpaces.first?.id else { return }

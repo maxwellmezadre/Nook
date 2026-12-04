@@ -123,6 +123,8 @@ public final class Profile: NSObject, Identifiable {
                 cont.resume()
             }
         }
+        // Its Dark Sites fetches are cached with every other store's; the cache cannot drop one store's alone.
+        DarkSitesFetcher.shared.removeAllCachedResponses()
         await refreshDataStoreStats()
     }
     
