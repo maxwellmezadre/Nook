@@ -1,3 +1,4 @@
 {
-  "amazon.com.br": { "css": "img { mix-blend-mode: normal !important; }" }
+  "amazon.com.br": { "css": "img { mix-blend-mode: normal !important; }" },
+  "shopee.com.br": { "css": ".shopee-countdown-timer__number { background-color: var(--nook-color, currentcolor) !important; }" }
 }

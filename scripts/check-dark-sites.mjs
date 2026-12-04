@@ -52,6 +52,11 @@ assert.equal(N.scopeSelector(':host-context(.dark) a'), `:host-context(.dark) a$
 assert.equal(N.pageVerdict([{r:255,g:255,b:255,a:1,weight:1}]), 'light');
 assert.equal(N.pageVerdict([{r:24,g:26,b:27,a:1,weight:3},{r:255,g:255,b:255,a:1,weight:1}]), 'dark');
 assert.equal(N.pageVerdict([]), 'light');
+// Per-site fixes. Shopee paints its countdown box in the text colour (currentcolor, black), and
+// Dark Reader turns that and the white digits light: the box takes the page's own colour back.
+const siteFixes = JSON.parse(readFileSync(res + 'dark-sites-fixes.json', 'utf8'));
+assert(siteFixes['amazon.com.br'].css.includes('mix-blend-mode: normal'));
+assert(/^\.shopee-countdown-timer__number \{ background-color: var\(--nook-color, currentcolor\) !important; \}$/.test(siteFixes['shopee.com.br'].css));
 const dr = readFileSync(res + 'darkreader.js', 'utf8');
 assert(dr.includes('4.9.135') || readFileSync(res + 'DARKREADER-PATCHES.md', 'utf8').includes('4.9.135'));
 assert.equal((dr.match(/__nookDarkSites\?\.isVivid/g) || []).length, 2, 'P1 in both colour functions');
