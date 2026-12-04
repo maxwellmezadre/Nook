@@ -282,6 +282,32 @@ try {
   is('hint for another site: data-nook-dark after the reply', await hasDarkAttr('hint for another site'), true);
   is('hint for another site: painted once, after the reply', (await logOf('hint for another site')).painted, 1);
   is('hint, reply differs: data-nook-dark after the reply', await hasDarkAttr('hint, reply differs'), false);
+
+  // Nook switches a page live by calling setMode in every frame. A frame with no viewport keeps the
+  // last switch, not the config it started with, and applies it only once it shows.
+  const pageHint = (verdict) => ({ host: 'nook.example', mode: 'detect', verdict, fixesCSS: '' });
+  await Promise.all([
+    open('switched off while hidden', 'frames.html', { hint: pageHint(null) }),
+    open('switched on while hidden', 'frames.html', { verdict: 'dark', hint: pageHint('dark') }),
+  ]);
+  await Promise.all([settled('switched off while hidden', 3), settled('switched on while hidden', 1)]);
+  const liveSwitch = (name, mode) => Promise.all(detected[name].frames().map((f) => f.evaluate((m) => { __nookDarkSites.setMode(m); }, mode)));
+  const hiddenOf = async (name) => (await detected[name].$('#hidden')).contentFrame();
+  const darkIn = (f) => f.evaluate(() => document.documentElement.hasAttribute('data-nook-dark'));
+  const show = async (name) => {
+    await detected[name].evaluate(() => { document.getElementById('hidden').style.display = 'block'; });
+    await frames(name, 6);
+  };
+  const offFrame = await hiddenOf('switched off while hidden'), onFrame = await hiddenOf('switched on while hidden');
+  await liveSwitch('switched off while hidden', 'off');
+  await liveSwitch('switched on while hidden', 'on');
+  await frames('switched off while hidden', 2);
+  await frames('switched on while hidden', 2);
+  is('switched on while hidden: the hidden frame is not darkened yet', await darkIn(onFrame), false);
+  await show('switched off while hidden');
+  await show('switched on while hidden');
+  is('switched off while hidden: the frame stays light once shown (its page is off)', await darkIn(offFrame), false);
+  is('switched on while hidden: the frame is darkened once shown (its page is on)', await darkIn(onFrame), true);
 } finally {
   await browser.close();
 }

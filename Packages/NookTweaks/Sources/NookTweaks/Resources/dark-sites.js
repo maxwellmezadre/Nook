@@ -545,6 +545,14 @@
     else check();
   }
 
+  // The look Nook last asked for, from the config or a live switch. A frame with no viewport keeps
+  // it and applies it only once it has a size (see the bridge).
+  let wanted = null, sized = true;
+  function switchTo(mode) {
+    wanted = mode;
+    return sized ? setMode(mode) : Promise.resolve();
+  }
+
   // Resolves once the new colours are painted (at once in a hidden page, which paints nothing).
   function setMode(mode) {
     detecting = false;
@@ -624,21 +632,21 @@
     }
     // A frame with no viewport (an iframe with display: none; Mercado Livre keeps eight) shows
     // nothing, yet Dark Reader in it keeps working every frame (Task 9: 13% of a core at rest).
-    // It takes its config once it has a size.
-    let sized = window === window.top || innerWidth > 0 || innerHeight > 0;
+    // It takes the last look asked for once it has a size: Nook's live switches reach every frame.
+    sized = window === window.top || innerWidth > 0 || innerHeight > 0;
     if (!sized) {
       addEventListener('resize', function grow() {
         if (!innerWidth && !innerHeight) return;
         removeEventListener('resize', grow);
         sized = true;
-        if (started) start(started);
+        if (wanted) setMode(wanted);
       });
     }
     const start = (c) => {
       started = c;
       fixes.css = c.fixesCSS || '';
       // "detect" darkens until the page is measured, unless it is already known to be dark.
-      if (sized) setMode(c.mode === 'on' || (c.mode === 'detect' && c.verdict !== 'dark') ? 'on' : 'off');
+      switchTo(c.mode === 'on' || (c.mode === 'detect' && c.verdict !== 'dark') ? 'on' : 'off');
       // Only the main frame speaks for the site.
       if (c.mode === 'detect' && window === window.top) detect(c.verdict || null);
       tell();
@@ -659,5 +667,5 @@
   }
 
   globalThis.__nookDarkSites = { isVivid, fillsWithPicture, SCOPE, scopeSelector, scopeCSS, pageVerdict, readPageVerdict,
-    setMode, startMarker, stopMarker };
+    setMode: switchTo, startMarker, stopMarker };
 })();
