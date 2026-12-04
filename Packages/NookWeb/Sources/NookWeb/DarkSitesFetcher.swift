@@ -204,11 +204,12 @@ private final class TaskDelegate: NSObject, URLSessionDataDelegate {
         if checked, !DarkSitesFetchPolicy.isLocalPage(request.pageURL), let proposed, let task {
             cache?.storeCachedResponse(proposed, for: task)
         }
+        // Text for the page, made here rather than on the main actor: an image can be 10 MB.
         if request.kind == .css {
             guard let utf8 = DarkSitesFetchPolicy.utf8CSS(data, textEncodingName: response.textEncodingName) else { return nil }
-            return DarkSitesFetchReply(data: utf8, mimeType: mime)
+            return DarkSitesFetchReply(body: String(decoding: utf8, as: UTF8.self), mimeType: mime)
         }
-        return DarkSitesFetchReply(data: data, mimeType: mime)
+        return DarkSitesFetchReply(body: data.base64EncodedString(), mimeType: mime)
     }
 
     private func resolve(_ reply: DarkSitesFetchReply?) {

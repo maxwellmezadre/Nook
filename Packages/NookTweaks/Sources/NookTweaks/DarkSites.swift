@@ -29,11 +29,12 @@ public struct DarkSitesFetchRequest: Sendable {
 }
 
 public struct DarkSitesFetchReply: Sendable {
-    public let data: Data
+    /// The stylesheet's text, or the image in base64, as the page gets it.
+    public let body: String
     public let mimeType: String
 
-    public init(data: Data, mimeType: String) {
-        self.data = data
+    public init(body: String, mimeType: String) {
+        self.body = body
         self.mimeType = mimeType
     }
 }
@@ -457,8 +458,7 @@ public enum DarkSites {
                 let request = DarkSitesFetchRequest(url: url, kind: kind, pageURL: pageURL,
                                                     isPrivate: !webView.configuration.websiteDataStore.isPersistent)
                 guard let reply = await fetch(request) else { return (["ok": false], nil) }
-                let text = kind == .css ? String(decoding: reply.data, as: UTF8.self) : reply.data.base64EncodedString()
-                return (["ok": true, "mime": reply.mimeType, "body": text], nil)
+                return (["ok": true, "mime": reply.mimeType, "body": reply.body], nil)
 
             case "verdict":
                 // Only the main frame speaks for the site; a private window leaves no trace.
