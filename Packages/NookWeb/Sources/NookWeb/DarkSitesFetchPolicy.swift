@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import Network
 
 enum DarkSitesFetchPolicy {
     static let maxBytes: [String: Int] = ["css": 5_000_000, "image": 10_000_000]
@@ -22,6 +23,8 @@ enum DarkSitesFetchPolicy {
            bare[range.upperBound...].contains(".") {
             return isLocal(String(bare[range.upperBound...]))
         }
+        // CGNAT (100.64.0.0/10): Tailscale gives its devices these addresses, and MagicDNS names resolve there.
+        if let v4 = IPv4Address(bare), v4.rawValue[0] == 100, (64...127).contains(v4.rawValue[1]) { return true }
         return LocalNetworkHost.contains(host)
     }
 
